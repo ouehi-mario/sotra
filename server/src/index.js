@@ -62,10 +62,10 @@ app.get('/api/itinerary', (req, res) => {
 app.get('/api/vehicles', (_req, res) => res.json(computeVehicles()));
 
 const liveOnly = (vs) => vs.filter((v) => !v.estimated);
-/** Bus estimés : [ligne, sens, position en m, vitesse en m/s] + l'heure du calcul. */
+/** Bus estimés : [ligne, sens, position en m, vitesse en m/s, identifiant] + l'heure du calcul. */
 const compactEstimated = (vs) => ({
   t: Date.now(),
-  list: vs.filter((v) => v.estimated).map((v) => [v.lineId, v.dir, v.progress, Math.round(v.speed * 100) / 100])
+  list: vs.filter((v) => v.estimated).map((v) => [v.lineId, v.dir, v.progress, Math.round(v.speed * 100) / 100, v.id])
 });
 
 // --- Signalements -----------------------------------------------------------

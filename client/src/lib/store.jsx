@@ -131,7 +131,7 @@ export function AppProvider({ children }) {
     if (!network) return liveVehicles;
     const dt = Math.max(0, (Date.now() - estimated.t) / 1000);
     const est = [];
-    for (const [lineId, dir, progress, speed] of estimated.list) {
+    for (const [lineId, dir, progress, speed, id] of estimated.list) {
       const g = network.geoms.get(`${lineId}:${dir}`);
       const line = network.linesById.get(lineId);
       if (!g || !line) continue;
@@ -141,7 +141,7 @@ export function AppProvider({ children }) {
       const nextIdx = g.stopProgress.findIndex((sp) => sp > prog + 20);
       const next = nextIdx >= 0 ? g.stopIds[nextIdx] : null;
       est.push({
-        id: `est-${lineId}-${dir}-${Math.round(progress)}`, lineId, dir, color: line.color, lat: p.lat, lng: p.lng, heading: 0,
+        id: id || `est-${lineId}-${dir}-${Math.round(progress)}`, lineId, dir, color: line.color, lat: p.lat, lng: p.lng, heading: 0,
         progress: prog, speed, riders: 0, estimated: true, occupancy: null,
         nextStopId: next, nextStopName: next ? network.stopsById.get(next)?.name : null
       });

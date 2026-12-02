@@ -26,10 +26,11 @@ const svg = (name, color = '#17181A', size = 18) => {
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /** Pastille minimaliste : seulement le numéro de ligne (les détails s'affichent en touchant le bus). */
-function busIcon(v) {
+function busIcon(v, arriving = false) {
+  const cls = `busmk${v.estimated ? ' est' : ''}${arriving ? ' arriving' : ''}`;
   const html = v.estimated
-    ? `<div class="busmk est" style="color:${v.color};border-color:${v.color}">${esc(v.lineId)}</div>`
-    : `<div class="busmk" style="background:${v.color}">${esc(v.lineId)}</div>`;
+    ? `<div class="${cls}" style="color:${v.color};border-color:${v.color}">${esc(v.lineId)}</div>`
+    : `<div class="${cls}" style="background:${v.color}">${esc(v.lineId)}</div>`;
   return L.divIcon({ className: '', html, iconSize: [0, 0], iconAnchor: [0, 0] });
 }
 
@@ -42,6 +43,9 @@ function reportIcon(r) {
     : '';
   return L.divIcon({ className: '', html: `<div class="repmk"><div class="ic" style="background:${bg}">${ic}</div>${label}</div>`, iconAnchor: [17, 17] });
 }
+
+/** Arrêt choisi (depuis le chat, la recherche ou un clic) : épingle avec son nom. */
+const stopIcon = (s) => L.divIcon({ className: '', html: `<div class="stopmk"><span class="pin"></span><span class="name">${esc(s.name)}</span></div>`, iconSize: [0, 0], iconAnchor: [0, 0] });
 
 const meIcon = L.divIcon({ className: '', html: '<div class="memk"></div>', iconAnchor: [11, 11] });
 
@@ -115,7 +119,9 @@ export default function Carte() {
   const visibleIds = new Set(visibleLines.map((l) => l.id));
 
   // Toutes les lignes : bus estimés seulement en zoomant (ils sont des centaines), bus en direct toujours
-  const shownBuses = vehicles.filter((v) => visibleIds.has(v.lineId) && inView(v) && (!v.estimated || filter !== 'all' || view.zoom >= 14));
+  // Les bus qui arrivent à l'arrêt choisi sont toujours affichés (et mis en avant), où qu'ils soient
+  const arrivingIds = new Set(arrivals.slice(0, 5).map((a) => a.vehicleId));
+  const shownBuses = vehicles.filter((v) => arrivingIds.has(v.id) || (visibleIds.has(v.lineId) && inView(v) && (!v.estimated || filter !== 'all' || view.zoom >= 14)));
   // Arrêts : ceux des lignes choisies, ou tous en zoomant assez sur « Toutes les lignes »
   const shownStops = useMemo(() => {
     if (filter === 'all') return view.zoom >= 15 ? network.stations.filter(inView) : [];
@@ -123,7 +129,7 @@ export default function Carte() {
     return network.stops.filter((s) => ids.has(s.id) && inView(s));
   }, [filter, view, visibleLines, network]); // eslint-disable-line react-hooks/exhaustive-deps
   const top = arrivals.find((a) => visibleIds.has(a.lineId));
-  const others = arrivals.filter((a) => a !== top && visibleIds.has(a.lineId)).slice(0, 3);
+  const others = arrivals.filter((a) => a !== top && visibleIds.has(a.lineId)).slice(0, 4);
 
   // Contrôleur signalé plus loin sur le trajet du prochain bus
   const ctrlAhead = useMemo(() => {
@@ -166,7 +172,7 @@ export default function Carte() {
             </CircleMarker>
           ))}
           {shownBuses.map((v) => (
-            <Marker key={v.id} position={[v.lat, v.lng]} icon={busIcon(v)} zIndexOffset={v.estimated ? 0 : 500} eventHandlers={{ click: () => setSelectedBus(v.id) }} />
+            <Marker key={v.id} position={[v.lat, v.lng]} icon={busIcon(v, arrivingIds.has(v.id))} zIndexOffset={arrivingIds.has(v.id) ? 700 : v.estimated ? 0 : 500} eventHandlers={{ click: () => setSelectedBus(v.id) }} />
           ))}
           {reports.map((r) => (
             <Marker key={r.id} position={[r.lat, r.lng]} icon={reportIcon(r)} zIndexOffset={r.type === 'controleur' ? 800 : 300}>
@@ -181,6 +187,9 @@ export default function Carte() {
             </Marker>
           ))}
           {location && <Marker position={[location.lat, location.lng]} icon={meIcon} zIndexOffset={1000} />}
+          {focusStop && (
+            <Marker position={[focusStop.lat, focusStop.lng]} icon={stopIcon(focusStop)} zIndexOffset={900} />
+          )}
         </MapContainer>
 
         <div className="maptop">

@@ -27,8 +27,27 @@ export function buildFacts(text, location) {
   const communes = findCommunesInText(text);
   const near = location && Number.isFinite(location.lat) ? nearestStops(location.lat, location.lng, 3) : null;
 
+  // « Arrêt le plus proche » : réponse construite à partir de la position de l'utilisateur,
+  // avec les prochains bus à chacun des arrêts proches
+  const askNear = /(proche|pres de moi|plus pres|autour de moi|a cote)/.test(t);
+  if (askNear && !lines.length && !stops.some((s) => !s.place)) {
+    if (!near) {
+      facts.push("La position de l'utilisateur n'est pas connue : il doit autoriser la localisation (ou choisir une position de démo dans son profil).");
+      return { facts, card: null };
+    }
+    const withBuses = near.map((s) => ({ ...s, arrivals: arrivals(s.id, vehicles).slice(0, 3) }));
+    card = { type: 'nearby', stops: withBuses };
+    for (const s of withBuses) {
+      const next = s.arrivals.map((a) => `${a.lineId} vers ${directionLabel(a.lineId, a.dir)} dans ${mins(a.etaSec)} min (${a.estimated ? 'estimé' : 'en direct'})`).join(', ');
+      facts.push(`Arrêt ${s.name} à ${s.distance} m de l'utilisateur (environ ${Math.max(1, Math.round(s.distance / 80))} min à pied), lignes ${s.lines.join(', ') || 'aucune'}. Prochains bus : ${next || 'aucun repéré'}.`);
+    }
+    return { facts, card };
+  }
+
   // « depuis ici » : un seul arrêt cité + position connue => départ de l'arrêt le plus proche
-  if (stops.length === 1 && near && /\b(aller|vers|pour|a|au|jusqu)\b/.test(t)) {
+  // (sauf « Lignes à Cocody », « quelles lignes passent à… » : on veut la liste des lignes, pas un trajet)
+  const asksLines = /\blignes?\b/.test(t) && stops[0]?.place;
+  if (stops.length === 1 && near && !asksLines && /\b(aller|vers|pour|a|au|jusqu)\b/.test(t)) {
     if (near[0].id !== stops[0].id) stops = [near[0], stops[0]];
   }
 

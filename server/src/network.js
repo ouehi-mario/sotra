@@ -147,13 +147,21 @@ export function findCommunesInText(text) {
   return [...places.values()].filter((p) => t.includes(` ${norm(p.name)} `)).map((p) => p.name);
 }
 
+// Mots trop courants pour désigner un arrêt à eux seuls
+const COMMON_WORDS = new Set(('gare arret terminus carrefour pharmacie cite rond point ecole eglise mosquee marche ' +
+  'route rue boulevard bd avenue grand petit ancien nouveau nouvelle centre lycee college hopital clinique station ' +
+  'total shell petro ivoire mairie sous prefecture village quartier zone residence immeuble cash center express ' +
+  'saint sainte les des pour dans avec abidjan plateau cocody yopougon abobo adjame koumassi marcory treichville ' +
+  'attecoube port bouet bingerville anyama songon').split(' '));
+
 // Noms d'arrêts à reconnaître dans le texte (un par station)
 const stopNames = [];
 {
   const seen = new Set();
   for (const s of STOPS) {
     const k = `${stationOf(s.id)}|${norm(s.name)}`;
-    if (seen.has(k) || norm(s.name).length < 3 || s.name === 'Arrêt sans nom') continue;
+    // un nom d'un seul mot courant (« Arrêt », « Gare ») se confondrait avec une phrase ordinaire
+    if (seen.has(k) || norm(s.name).length < 3 || COMMON_WORDS.has(norm(s.name))) continue;
     seen.add(k);
     stopNames.push({ key: norm(s.name), stop: s });
   }
@@ -161,11 +169,6 @@ const stopNames = [];
 }
 
 // Mots distinctifs des noms d'arrêts (« siporex » pour « SIB Siporex ») : un mot présent dans peu de stations
-const COMMON_WORDS = new Set(('gare arret terminus carrefour pharmacie cite rond point ecole eglise mosquee marche ' +
-  'route rue boulevard bd avenue grand petit ancien nouveau nouvelle centre lycee college hopital clinique station ' +
-  'total shell petro ivoire mairie sous prefecture village quartier zone residence immeuble cash center express ' +
-  'saint sainte les des pour dans avec abidjan plateau cocody yopougon abobo adjame koumassi marcory treichville ' +
-  'attecoube port bouet bingerville anyama songon').split(' '));
 const keywords = new Map(); // mot -> [arrêts, un par station]
 for (const { key, stop } of stopNames) {
   for (const w of new Set(key.split(' '))) {

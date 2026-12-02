@@ -181,10 +181,27 @@ function ChatCard({ card }) {
     return (
       <div className="col" style={{ gap: 6 }}>
         {card.stops.map((s) => (
-          <Link key={s.id} to={`/carte?stop=${s.id}`} className="row" style={{ color: 'var(--ink)', padding: '6px 0' }}>
-            <Icon name="pin" size={18} /><span className="grow" style={{ fontWeight: 600 }}>{s.name}</span><span className="small">{s.distance} m</span>
+          // toucher l'arrêt l'ouvre sur la carte, avec les bus qui y arrivent
+          <Link key={s.id} to={`/carte?stop=${s.id}`} className="col" style={{ color: 'var(--ink)', padding: '8px 0', gap: 6, borderTop: '1px solid var(--line)' }}>
+            <span className="row" style={{ gap: 8 }}>
+              <Icon name="pin" size={18} />
+              <span className="grow" style={{ fontWeight: 600 }}>{s.name}</span>
+              <span className="small">{s.distance} m · {Math.max(1, Math.round(s.distance / 80))} min à pied</span>
+            </span>
+            {s.arrivals?.length > 0 && (
+              <span className="row" style={{ gap: 10, flexWrap: 'wrap', paddingLeft: 26 }}>
+                {s.arrivals.map((a) => (
+                  <span key={a.vehicleId} className="row small" style={{ gap: 5 }}>
+                    <LineBadge id={a.lineId} size="sm" />
+                    <strong style={{ color: 'var(--ink)' }}>{fmtMin(a.etaSec)}</strong>
+                    {!a.estimated && <LiveDot />}
+                  </span>
+                ))}
+              </span>
+            )}
           </Link>
         ))}
+        <span className="small">Touche un arrêt pour le voir sur la carte.</span>
       </div>
     );
   }
