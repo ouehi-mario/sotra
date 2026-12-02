@@ -186,3 +186,4 @@ select.input { appearance: auto; }
 
 .empty { text-align: center; color: var(--muted); padding: 24px 12px; font-size: 14px; }
 .offline { background: #C62828; color: #fff; font-size: 12px; text-align: center; padding: 4px; flex-shrink: 0; }
+.osm-credit { align-self: flex-end; margin: -8px -4px -8px 0; font-size: 10px; color: #9A9890; text-decoration: none; }

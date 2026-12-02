@@ -153,8 +153,8 @@ export default function Carte() {
   return (
     <div className="screen">
       <div className="mapwrap">
-        <MapContainer center={location ? [location.lat, location.lng] : ABIDJAN} zoom={14} zoomControl={false} attributionControl preferCanvas>
-          <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; les contributeurs d'OpenStreetMap (carte et lignes de bus)" maxZoom={19} />
+        <MapContainer center={location ? [location.lat, location.lng] : ABIDJAN} zoom={14} zoomControl={false} attributionControl={false} preferCanvas>
+          <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19} />
           <TrackView onChange={onView} />
           <FlyTo target={flyTarget} />
           {visibleLines.flatMap((l) => (filter === 'all' ? l.directions.slice(0, 1) : l.directions).map((d) => (
@@ -266,6 +266,8 @@ export default function Carte() {
           ) : (
             <div className="small" style={{ padding: '6px 0 10px' }}>{focusStop ? `Aucun bus repéré vers ${focusStop.name} pour le moment.` : 'Touche un arrêt sur la carte pour voir les prochains bus.'}</div>
           )}
+          {/* mention obligatoire (licence OpenStreetMap), en petit dans le panneau plutôt que sur la carte */}
+          <a className="osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>
         </section>
       </div>
     </div>
