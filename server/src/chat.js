@@ -17,6 +17,19 @@ const mins = (sec) => Math.max(1, Math.round(sec / 60));
 const stopName = (id) => stopsById.get(id)?.name || id;
 const price = (fare) => (fare ? `${fare} F` : 'tarif non renseigné');
 
+/** D'où vient la position de l'utilisateur, en clair (démo ou GPS, et sa précision). */
+function positionNote(location) {
+  if (location?.source === 'demo') {
+    return { label: `position de démo${location.demoName ? ` (${location.demoName})` : ''}`, warn: true,
+      fact: `Attention : la position utilisée est une position de DÉMO${location.demoName ? ` (${location.demoName})` : ''}, pas la vraie position de l'utilisateur (GPS refusé ou indisponible). Dis-le-lui, et qu'il peut la changer dans son profil ou activer le GPS.` };
+  }
+  if (location?.accuracy > 500) {
+    return { label: `position GPS approximative (à ${(location.accuracy / 1000).toFixed(1).replace('.', ',')} km près)`, warn: true,
+      fact: `Attention : la position GPS est imprécise (à environ ${Math.round(location.accuracy)} m près, souvent le cas sur un ordinateur). Dis-le à l'utilisateur : les distances peuvent être fausses.` };
+  }
+  return { label: 'ta position GPS', warn: false, fact: null };
+}
+
 /** Analyse la question et rassemble les faits utiles. */
 export function buildFacts(text, location) {
   const facts = [];
@@ -46,7 +59,9 @@ export function buildFacts(text, location) {
       const arr = arrivals(best.s.id, vehicles).filter((a) => a.lineId === line.id).slice(0, 3);
       return { line, stop: { ...best.s, distance: Math.round(best.d), lines: [line.id], arrivals: arr } };
     });
-    card = { type: 'nearby', stops: found.map((f) => f.stop) };
+    const pos = positionNote(location);
+    card = { type: 'nearby', stops: found.map((f) => f.stop), from: pos.label, warn: pos.warn };
+    if (pos.fact) facts.push(pos.fact);
     for (const { line, stop } of found) {
       const next = stop.arrivals.map((a) => `vers ${directionLabel(a.lineId, a.dir)} dans ${mins(a.etaSec)} min (${a.estimated ? 'estimé' : 'en direct'})`).join(', ');
       facts.push(`L'arrêt de la ligne ${line.id} (${line.name}) le plus proche de l'utilisateur est ${stop.name}, à ${stop.distance} m (environ ${Math.max(1, Math.round(stop.distance / 80))} min à pied). Prochains ${line.id} à cet arrêt : ${next || 'aucun repéré'}.`);
@@ -60,7 +75,9 @@ export function buildFacts(text, location) {
       return { facts, card: null };
     }
     const withBuses = near.map((s) => ({ ...s, arrivals: arrivals(s.id, vehicles).slice(0, 3) }));
-    card = { type: 'nearby', stops: withBuses };
+    const pos = positionNote(location);
+    card = { type: 'nearby', stops: withBuses, from: pos.label, warn: pos.warn };
+    if (pos.fact) facts.push(pos.fact);
     for (const s of withBuses) {
       const next = s.arrivals.map((a) => `${a.lineId} vers ${directionLabel(a.lineId, a.dir)} dans ${mins(a.etaSec)} min (${a.estimated ? 'estimé' : 'en direct'})`).join(', ');
       facts.push(`Arrêt ${s.name} à ${s.distance} m de l'utilisateur (environ ${Math.max(1, Math.round(s.distance / 80))} min à pied), lignes ${s.lines.join(', ') || 'aucune'}. Prochains bus : ${next || 'aucun repéré'}.`);

@@ -144,7 +144,13 @@ app.post('/api/chat', async (req, res) => {
   hits.push(now);
   chatHits.set(ip, hits);
   const loc = req.body?.location;
-  const location = loc && Number.isFinite(Number(loc.lat)) ? { lat: Number(loc.lat), lng: Number(loc.lng) } : null;
+  const location = loc && Number.isFinite(Number(loc.lat)) ? {
+    lat: Number(loc.lat),
+    lng: Number(loc.lng),
+    source: loc.source === 'demo' ? 'demo' : 'gps',
+    accuracy: Number.isFinite(Number(loc.accuracy)) ? Math.round(Number(loc.accuracy)) : null,
+    demoName: typeof loc.demoName === 'string' ? loc.demoName.slice(0, 60) : null
+  } : null;
   res.json(await answer(req.body?.messages, location));
 });
 

@@ -18,7 +18,7 @@ function RichText({ text }) {
 const SUGGESTIONS = ['Arrêt le plus proche', 'Quel bus pour aller de Siporex au Plateau ?', 'Le 81 est où ?', 'Lignes à Cocody', 'Il y a un contrôleur ?'];
 
 export default function Chat() {
-  const { location, user } = useApp();
+  const { location, user, network, settings } = useApp();
   const [messages, setMessages] = useState(() => {
     try {
       return JSON.parse(sessionStorage.getItem('gb_chat')) || [WELCOME];
@@ -47,7 +47,14 @@ export default function Chat() {
     try {
       const res = await api.chat({
         messages: next.filter((m) => m !== WELCOME).map(({ role, content }) => ({ role, content })),
-        location: location ? { lat: location.lat, lng: location.lng } : null,
+        // d'où vient la position : le chat le dit, pour qu'on sache si c'est la vraie
+        location: location ? {
+          lat: location.lat,
+          lng: location.lng,
+          source: location.source,
+          accuracy: location.accuracy,
+          demoName: location.source === 'demo' ? network.stopsById.get(settings.demoStop || network.defaultStop)?.name : undefined
+        } : null,
         userId: user?.id
       });
       setMessages((m) => [...m, { role: 'assistant', content: res.reply, card: res.card }]);
@@ -201,7 +208,10 @@ function ChatCard({ card }) {
             )}
           </Link>
         ))}
-        <span className="small">Touche un arrêt pour le voir sur la carte.</span>
+        <span className="small" style={card.warn ? { color: '#9A3412' } : undefined}>
+          Depuis {card.from || 'ta position'}{card.warn ? ' : ' : '. '}
+          {card.warn ? <Link to="/profil" style={{ color: 'inherit', textDecoration: 'underline' }}>changer de position</Link> : 'Touche un arrêt pour le voir sur la carte.'}
+        </span>
       </div>
     );
   }
