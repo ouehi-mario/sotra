@@ -4,7 +4,7 @@
 // simple est construite à partir des mêmes faits : le chat marche toujours.
 import {
   directionLabel, findCommunesInText, findLinesInText, findStopsInText, placeItineraries,
-  linesAtStop, linesById, linesInCommune, nearestStops, prepare, stopsById
+  linesAtStop, linesById, linesInCommune, nearestStops, prepare, stationsInPlace, stopsById
 } from './network.js';
 import { distance } from './geo.js';
 import { arrivals, computeVehicles, lineStatus, publicReports, speedFactor } from './realtime.js';
@@ -103,6 +103,33 @@ export function buildFacts(text, location) {
       card = { type: 'stop', stopId: stop.id, arrivals: arrivals(stop.id, vehicles).slice(0, 3) };
       facts.push(`Non, la ligne ${line.id} ne passe pas à l'arrêt ${stop.name}. Lignes qui y passent : ${others.join(', ') || 'aucune'}.`);
       if (closest) facts.push(`L'arrêt du ${line.id} le plus proche de ${stop.name} est ${closest.s.name}, à ${Math.round(closest.d)} m.`);
+    }
+    return { facts, card };
+  }
+
+  // « Il y a le 770 à Treichville ? » : cette ligne, dans cette commune ou ce quartier
+  const place = stops.find((s) => s.place)?.place || communes[0];
+  if (lines.length && exactStops.length === 0 && place) {
+    const line = lines[0];
+    const inPlace = stationsInPlace(place).filter((s) => linesAtStop(s.id).some((l) => l.id === line.id));
+    if (inPlace.length) {
+      // dans l'ordre de la ligne (sens aller), avec les prochains passages de cette ligne
+      const order = line.directions[0].stopIds.map((id) => stopsById.get(id)?.station || id);
+      inPlace.sort((a, b) => order.indexOf(a.station) - order.indexOf(b.station));
+      const list = inPlace.slice(0, 4).map((s) => ({
+        ...s,
+        lines: [line.id],
+        distance: location && Number.isFinite(location.lat) ? Math.round(distance(location, s)) : null,
+        arrivals: arrivals(s.id, vehicles).filter((a) => a.lineId === line.id).slice(0, 2)
+      }));
+      card = { type: 'nearby', title: `Arrêts du ${line.id} à ${place}`, stops: list };
+      facts.push(`Oui, la ligne ${line.id} (${line.name}) passe à ${place}, à ${inPlace.length} arrêt(s) : ${inPlace.slice(0, 12).map((s) => s.name).join(", ")}${inPlace.length > 12 ? "…" : ""}.`);
+      for (const s of list) {
+        facts.push(`À ${s.name} : ${s.arrivals.map((a) => `${line.id} vers ${directionLabel(a.lineId, a.dir)} dans ${mins(a.etaSec)} min (${a.estimated ? 'estimé' : 'en direct'})`).join(' ; ') || 'aucun bus repéré'}.`);
+      }
+    } else {
+      const ls = linesInCommune(place).map((l) => l.id);
+      facts.push(`Non, la ligne ${line.id} (${line.name}) ne passe pas à ${place}. Lignes qui passent à ${place} : ${ls.slice(0, 25).join(', ') || 'aucune'}${ls.length > 25 ? '…' : ''}.`);
     }
     return { facts, card };
   }
@@ -237,7 +264,7 @@ export async function answer(messages, location) {
         models: MODELS,
         messages: [{ role: 'system', content: system }, ...history],
         temperature: 0.3,
-        max_tokens: 300
+        max_tokens: 700 // marge : certains modèles gratuits « réfléchissent » avant de répondre
       })
     });
     const data = await res.json().catch(() => ({}));

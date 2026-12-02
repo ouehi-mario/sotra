@@ -187,13 +187,14 @@ function ChatCard({ card }) {
   if (card.type === 'nearby') {
     return (
       <div className="col" style={{ gap: 6 }}>
+        {card.title && <span style={{ fontWeight: 600, fontSize: 14 }}>{card.title}</span>}
         {card.stops.map((s) => (
           // toucher l'arrêt l'ouvre sur la carte, avec les bus qui y arrivent
           <Link key={s.id} to={`/carte?stop=${s.id}`} className="col" style={{ color: 'var(--ink)', padding: '8px 0', gap: 6, borderTop: '1px solid var(--line)' }}>
             <span className="row" style={{ gap: 8 }}>
               <Icon name="pin" size={18} />
               <span className="grow" style={{ fontWeight: 600 }}>{s.name}</span>
-              <span className="small">{s.distance} m · {Math.max(1, Math.round(s.distance / 80))} min à pied</span>
+              {s.distance != null && <span className="small">{s.distance < 1000 ? `${s.distance} m` : `${(s.distance / 1000).toFixed(1).replace('.', ',')} km`}{s.distance < 2000 ? ` · ${Math.max(1, Math.round(s.distance / 80))} min à pied` : ''}</span>}
             </span>
             {s.arrivals?.length > 0 && (
               <span className="row" style={{ gap: 10, flexWrap: 'wrap', paddingLeft: 26 }}>
@@ -208,10 +209,12 @@ function ChatCard({ card }) {
             )}
           </Link>
         ))}
-        <span className="small" style={card.warn ? { color: '#9A3412' } : undefined}>
-          Depuis {card.from || 'ta position'}{card.warn ? ' : ' : '. '}
-          {card.warn ? <Link to="/profil" style={{ color: 'inherit', textDecoration: 'underline' }}>changer de position</Link> : 'Touche un arrêt pour le voir sur la carte.'}
-        </span>
+        {card.from ? (
+          <span className="small" style={card.warn ? { color: '#9A3412' } : undefined}>
+            Depuis {card.from}{card.warn ? ' : ' : '. '}
+            {card.warn ? <Link to="/profil" style={{ color: 'inherit', textDecoration: 'underline' }}>changer de position</Link> : 'Touche un arrêt pour le voir sur la carte.'}
+          </span>
+        ) : <span className="small">Touche un arrêt pour le voir sur la carte.</span>}
       </div>
     );
   }
