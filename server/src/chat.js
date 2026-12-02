@@ -6,6 +6,7 @@ import {
   directionLabel, findCommunesInText, findLinesInText, findStopsInText, placeItineraries,
   linesById, linesInCommune, nearestStops, norm, stopsById
 } from './network.js';
+import { distance } from './geo.js';
 import { arrivals, computeVehicles, lineStatus, publicReports, speedFactor } from './realtime.js';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -30,6 +31,29 @@ export function buildFacts(text, location) {
   // « Arrêt le plus proche » : réponse construite à partir de la position de l'utilisateur,
   // avec les prochains bus à chacun des arrêts proches
   const askNear = /(proche|pres de moi|plus pres|autour de moi|a cote)/.test(t);
+
+  // « Arrêt du 770 le plus proche » : l'arrêt de cette ligne le plus proche de l'utilisateur
+  if (askNear && lines.length && !stops.some((s) => !s.place)) {
+    if (!location || !Number.isFinite(location.lat)) {
+      facts.push("La position de l'utilisateur n'est pas connue : il doit autoriser la localisation (ou choisir une position de démo dans son profil).");
+      return { facts, card: null };
+    }
+    const found = lines.slice(0, 2).map((line) => {
+      const best = line.stops
+        .map((id) => stopsById.get(id))
+        .map((s) => ({ s, d: distance(location, s) }))
+        .sort((a, b) => a.d - b.d)[0];
+      const arr = arrivals(best.s.id, vehicles).filter((a) => a.lineId === line.id).slice(0, 3);
+      return { line, stop: { ...best.s, distance: Math.round(best.d), lines: [line.id], arrivals: arr } };
+    });
+    card = { type: 'nearby', stops: found.map((f) => f.stop) };
+    for (const { line, stop } of found) {
+      const next = stop.arrivals.map((a) => `vers ${directionLabel(a.lineId, a.dir)} dans ${mins(a.etaSec)} min (${a.estimated ? 'estimé' : 'en direct'})`).join(', ');
+      facts.push(`L'arrêt de la ligne ${line.id} (${line.name}) le plus proche de l'utilisateur est ${stop.name}, à ${stop.distance} m (environ ${Math.max(1, Math.round(stop.distance / 80))} min à pied). Prochains ${line.id} à cet arrêt : ${next || 'aucun repéré'}.`);
+    }
+    return { facts, card };
+  }
+
   if (askNear && !lines.length && !stops.some((s) => !s.place)) {
     if (!near) {
       facts.push("La position de l'utilisateur n'est pas connue : il doit autoriser la localisation (ou choisir une position de démo dans son profil).");
