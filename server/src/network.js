@@ -143,7 +143,7 @@ export function linesInCommune(commune) {
 }
 
 export function findCommunesInText(text) {
-  const t = ` ${norm(text)} `;
+  const t = prepare(text);
   return [...places.values()].filter((p) => t.includes(` ${norm(p.name)} `)).map((p) => p.name);
 }
 
@@ -164,6 +164,12 @@ const stopNames = [];
     if (seen.has(k) || norm(s.name).length < 3 || COMMON_WORDS.has(norm(s.name))) continue;
     seen.add(k);
     stopNames.push({ key: norm(s.name), stop: s });
+    // « Terminus CHU de Treichville » se reconnaît aussi comme « CHU de Treichville »
+    const short = norm(s.name).replace(/^(terminus|arret|station|carrefour|rond point|ancien terminus)\s+/, '');
+    if (short !== norm(s.name) && short.split(' ').length >= 2 && !seen.has(`${stationOf(s.id)}|${short}`)) {
+      seen.add(`${stationOf(s.id)}|${short}`);
+      stopNames.push({ key: short, stop: s });
+    }
   }
   stopNames.sort((a, b) => b.key.length - a.key.length);
 }
@@ -185,7 +191,7 @@ for (const [w, list] of keywords) if (list.length > 3) keywords.delete(w);
  * Reconnaît les noms d'arrêts, puis les communes et quartiers (remplacés par leur arrêt principal).
  */
 export function findStopsInText(text) {
-  const t = ` ${norm(text)} `;
+  const t = prepare(text);
   const taken = []; // [début, fin] déjà reconnus
   const found = [];
   const free = (a, b) => !taken.some(([x, y]) => a < y && b > x);
@@ -213,8 +219,57 @@ export function findStopsInText(text) {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// Fautes de frappe : « trecheville » -> « treichville », « bus770 » -> « bus 770 »
+// ---------------------------------------------------------------------------
+// mots fréquents des questions, à ne jamais « corriger » en nom d'arrêt
+const CHAT_WORDS = new Set(('proche proches arret arrets ligne lignes aller allez quand combien depuis passe passent bonjour bonsoir merci ' +
+  'maintenant quelle quelles quels prochain prochains prochaine temps minute minutes controleur controleurs controle plein bouchon ' +
+  'trajet itineraire direction toujours encore partir arrive arriver descendre monter attendre attend comment pourquoi ' +
+  'combien autour cote moins plusieurs entre apres avant matin soir demain').split(' '));
+
+const vocab = new Map(); // mot des noms d'arrêts, communes et quartiers -> nombre d'apparitions
+for (const s of STOPS) for (const w of norm(`${s.name} ${s.commune} ${s.quartier || ''}`).split(' ')) if (w.length >= 5) vocab.set(w, (vocab.get(w) || 0) + 1);
+
+function editDistance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      best = Math.min(best, cur[j]);
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+function fixWord(w) {
+  if (w.length < 5 || vocab.has(w) || CHAT_WORDS.has(w) || /\d/.test(w)) return w;
+  const max = w.length >= 8 ? 2 : 1;
+  let best = null, bestD = max + 1;
+  for (const [v, n] of vocab) {
+    const d = editDistance(w, v, max);
+    if (d < bestD || (d === bestD && best && n > vocab.get(best))) { best = v; bestD = d; }
+  }
+  return bestD <= max ? best : w;
+}
+
+let lastPrepared = ['', ''];
+/** Texte normalisé, chiffres décollés des lettres et fautes de frappe corrigées (entouré d'espaces). */
+export function prepare(text) {
+  if (lastPrepared[0] === text) return lastPrepared[1];
+  const words = norm(text).replace(/([a-z])(\d)/g, '$1 $2').replace(/(\d)([a-z]{3,})/g, '$1 $2').split(' ');
+  const out = ` ${words.map(fixWord).join(' ')} `;
+  lastPrepared = [text, out];
+  return out;
+}
+
 export function findLinesInText(text) {
-  const t = ` ${norm(text)} `;
+  const t = prepare(text);
   // « le 81 », « ligne 611 », « 81 » : le numéro affiché sur le bus
   return LINES.filter((l) => t.includes(` ${norm(l.ref)} `));
 }

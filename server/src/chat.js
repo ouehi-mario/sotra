@@ -4,7 +4,7 @@
 // simple est construite à partir des mêmes faits : le chat marche toujours.
 import {
   directionLabel, findCommunesInText, findLinesInText, findStopsInText, placeItineraries,
-  linesById, linesInCommune, nearestStops, norm, stopsById
+  linesAtStop, linesById, linesInCommune, nearestStops, prepare, stopsById
 } from './network.js';
 import { distance } from './geo.js';
 import { arrivals, computeVehicles, lineStatus, publicReports, speedFactor } from './realtime.js';
@@ -34,7 +34,7 @@ function positionNote(location) {
 export function buildFacts(text, location) {
   const facts = [];
   let card = null;
-  const t = norm(text);
+  const t = prepare(text).trim(); // texte normalisé, fautes de frappe corrigées
   const vehicles = computeVehicles();
   let stops = findStopsInText(text);
   const lines = findLinesInText(text);
@@ -81,6 +81,28 @@ export function buildFacts(text, location) {
     for (const s of withBuses) {
       const next = s.arrivals.map((a) => `${a.lineId} vers ${directionLabel(a.lineId, a.dir)} dans ${mins(a.etaSec)} min (${a.estimated ? 'estimé' : 'en direct'})`).join(', ');
       facts.push(`Arrêt ${s.name} à ${s.distance} m de l'utilisateur (environ ${Math.max(1, Math.round(s.distance / 80))} min à pied), lignes ${s.lines.join(', ') || 'aucune'}. Prochains bus : ${next || 'aucun repéré'}.`);
+    }
+    return { facts, card };
+  }
+
+  // « Est-ce qu'il y a le 770 à l'arrêt CHU de Treichville ? » : cette ligne, à cet arrêt
+  const exactStops = stops.filter((s) => !s.place);
+  if (lines.length && exactStops.length === 1) {
+    const line = lines[0], stop = exactStops[0];
+    const serves = linesAtStop(stop.id).some((l) => l.id === line.id);
+    if (serves) {
+      const arr = arrivals(stop.id, vehicles).filter((a) => a.lineId === line.id).slice(0, 3);
+      card = { type: 'stop', stopId: stop.id, arrivals: arr };
+      facts.push(`Oui, la ligne ${line.id} (${line.name}) passe à l'arrêt ${stop.name} (${stop.commune}).`);
+      facts.push(arr.length
+        ? `Prochains ${line.id} à cet arrêt : ${arr.map((a) => `vers ${directionLabel(a.lineId, a.dir)} dans ${mins(a.etaSec)} min (${a.estimated ? "estimé d'après les horaires" : 'en direct'})`).join(' ; ')}.`
+        : `Aucun ${line.id} repéré pour le moment vers cet arrêt.`);
+    } else {
+      const others = linesAtStop(stop.id).map((l) => l.id);
+      const closest = line.stops.map((id) => stopsById.get(id)).map((s) => ({ s, d: distance(stop, s) })).sort((a, b) => a.d - b.d)[0];
+      card = { type: 'stop', stopId: stop.id, arrivals: arrivals(stop.id, vehicles).slice(0, 3) };
+      facts.push(`Non, la ligne ${line.id} ne passe pas à l'arrêt ${stop.name}. Lignes qui y passent : ${others.join(', ') || 'aucune'}.`);
+      if (closest) facts.push(`L'arrêt du ${line.id} le plus proche de ${stop.name} est ${closest.s.name}, à ${Math.round(closest.d)} m.`);
     }
     return { facts, card };
   }
