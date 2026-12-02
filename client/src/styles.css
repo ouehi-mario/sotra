@@ -81,7 +81,7 @@ h1, h2, h3, p { margin: 0; }
 
 .dot { width: 8px; height: 8px; border-radius: 4px; display: inline-block; flex-shrink: 0; }
 .dot.live { background: #0F7B53; box-shadow: 0 0 0 3px rgba(15,123,83,0.18); }
-.dot.est { background: transparent; border: 2px dashed var(--muted); width: 10px; height: 10px; border-radius: 5px; }
+.dot.est { background: transparent; border: 2px solid var(--muted); width: 10px; height: 10px; border-radius: 5px; }
 
 .toggle { width: 52px; height: 32px; border-radius: 16px; border: none; padding: 3px; background: var(--line2); display: flex; justify-content: flex-start; flex-shrink: 0; transition: background .15s; }
 .toggle span { width: 26px; height: 26px; border-radius: 13px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.2); }
@@ -131,10 +131,9 @@ select.input { appearance: auto; }
 .results button:first-child { border-top: none; }
 
 /* Repères sur la carte */
-.busmk { display: flex; align-items: center; gap: 3px; padding: 3px 8px 3px 3px; border-radius: 14px; color: #fff; font: 700 13px 'Space Grotesk', sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,0.28); white-space: nowrap; width: max-content; }
-.busmk .arrow { width: 20px; height: 20px; border-radius: 10px; background: #fff; display: flex; align-items: center; justify-content: center; }
-.busmk.est { background: #fff !important; color: var(--ink); border: 2px dashed var(--muted); box-shadow: none; padding: 2px 8px; }
-.busmk .n { font-size: 10px; opacity: .9; font-family: Inter, sans-serif; }
+/* Bus sur la carte : pastille centrée sur sa position, numéro de ligne seul */
+.busmk { position: absolute; transform: translate(-50%, -50%); min-width: 24px; height: 20px; padding: 0 6px; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: #fff; font: 700 11px/1 'Space Grotesk', sans-serif; letter-spacing: .2px; border: 1.5px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.3); white-space: nowrap; }
+.busmk.est { background: #fff; border-width: 1.5px; border-style: solid; box-shadow: none; opacity: .85; }
 .repmk { display: flex; align-items: center; gap: 6px; width: max-content; }
 .repmk .ic { width: 34px; height: 34px; border-radius: 17px; border: 3px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center; }
 .repmk .lb { padding: 4px 8px; border-radius: 9px; background: var(--slate); color: #fff; font-size: 11px; line-height: 1.25; box-shadow: 0 2px 8px rgba(0,0,0,0.25); }

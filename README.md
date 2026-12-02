@@ -128,7 +128,7 @@ gbebus/
   Sa vitesse est mesurée avec l'historique des positions.
 - **Bus estimés** : là où personne ne partage, le serveur place des bus d'après les horaires
   (un bus toutes les `headwayMin` minutes, à la vitesse tirée de la durée du trajet dans OpenStreetMap).
-  Ils sont affichés en pointillés avec « estimé », et envoyés aux téléphones en format compact toutes les 15 s.
+  Sur la carte, ils apparaissent en pastille blanche (bus en direct : pastille pleine), et sont envoyés aux téléphones en format compact toutes les 15 s.
 - **Stations** : les arrêts de même nom des deux côtés de la route forment une station ; itinéraires,
   temps d'attente et favoris fonctionnent quel que soit le côté choisi.
 - **Signalements** : chacun expire tout seul (contrôleur 20 min, bouchon 30 min, bus plein 10 min…).

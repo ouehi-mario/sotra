@@ -25,11 +25,12 @@ const svg = (name, color = '#17181A', size = 18) => {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/** Pastille minimaliste : seulement le numéro de ligne (les détails s'affichent en touchant le bus). */
 function busIcon(v) {
   const html = v.estimated
-    ? `<div class="busmk est">${esc(v.lineId)} <span class="n">estimé</span></div>`
-    : `<div class="busmk" style="background:${v.color}"><span class="arrow" style="transform:rotate(${v.heading}deg)">${svg('arrow', v.color, 14)}</span>${esc(v.lineId)}${v.riders > 1 ? ` <span class="n">·${v.riders}</span>` : ''}</div>`;
-  return L.divIcon({ className: '', html, iconAnchor: [18, 14] });
+    ? `<div class="busmk est" style="color:${v.color};border-color:${v.color}">${esc(v.lineId)}</div>`
+    : `<div class="busmk" style="background:${v.color}">${esc(v.lineId)}</div>`;
+  return L.divIcon({ className: '', html, iconSize: [0, 0], iconAnchor: [0, 0] });
 }
 
 function reportIcon(r) {
