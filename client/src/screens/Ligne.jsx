@@ -1,0 +1,105 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Icon, LineBadge } from '../components/ui.jsx';
+import { api } from '../lib/api.js';
+import { distance, fmtFare, fmtMin } from '../lib/geo.js';
+import { useApp } from '../lib/store.jsx';
+
+export default function Ligne() {
+  const { id } = useParams();
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { network, location, reports, favLines, toggleFavLine } = useApp();
+  const line = network.linesById.get(id);
+  const dir = Number(params.get('dir')) === 1 && line?.directions[1] ? 1 : 0;
+  const [status, setStatus] = useState(null);
+
+  useEffect(() => {
+    if (!line) return;
+    let alive = true;
+    const load = () => api.lineStatus(id, dir).then((s) => alive && setStatus(s)).catch(() => {});
+    load();
+    const t = setInterval(load, 5000);
+    return () => { alive = false; clearInterval(t); };
+  }, [id, dir, line]);
+
+  // Mon arrêt : celui demandé, sinon le plus proche de moi sur cette ligne
+  const myStop = useMemo(() => {
+    if (!line) return null;
+    const asked = params.get('stop');
+    const ids = line.directions[dir].stopIds;
+    const askedStation = network.stopsById.get(asked)?.station;
+    const match = asked && ids.find((sid) => sid === asked || network.stopsById.get(sid)?.station === askedStation);
+    if (match) return match;
+    if (!location) return null;
+    return [...ids].sort((a, b) => distance(location, network.stopsById.get(a)) - distance(location, network.stopsById.get(b)))[0];
+  }, [line, dir, params, location, network]);
+
+  if (!line) return <div className="empty">Ligne introuvable. <Link to="/lignes">Retour</Link></div>;
+  const stationOf = (sid) => network.stopsById.get(sid)?.station || sid;
+  const ctrlAt = new Set(reports.filter((r) => r.type === 'controleur' && r.stopId).map((r) => stationOf(r.stopId)));
+  const stops = status?.stops || line.directions[dir].stopIds.map((sid) => ({ id: sid, name: network.stopsById.get(sid).name, buses: [], etaSec: null }));
+  const fav = favLines.includes(line.id);
+
+  return (
+    <div className="screen">
+      <header style={{ background: '#fff', borderBottom: '1px solid var(--line)', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 12, flexShrink: 0 }}>
+        <div className="row">
+          <button className="iconbtn" aria-label="Retour" style={{ marginLeft: -8 }} onClick={() => navigate(-1)}><Icon name="back" /></button>
+          <LineBadge line={line} size="lg" />
+          <div className="grow">
+            <div style={{ font: "700 19px 'Space Grotesk', sans-serif" }}>{line.name}</div>
+            <div className="small" style={{ marginTop: 2 }}>{line.directions[dir].stopIds.length} arrêts · {status ? `${status.vehicles} bus (${status.live} en direct)` : '…'} · {fmtFare(line.fare)}{line.headwayKnown ? '' : ' · horaires estimés'}</div>
+          </div>
+          <button className="iconbtn" aria-label={fav ? 'Retirer des favoris' : 'Ajouter aux favoris'} aria-pressed={fav} onClick={() => toggleFavLine(line.id)}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill={fav ? '#E8590C' : 'none'} stroke={fav ? '#E8590C' : '#17181A'} strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9L12 3z" /></svg>
+          </button>
+        </div>
+        <div className="seg" style={{ gridTemplateColumns: `repeat(${line.directions.length}, 1fr)` }}>
+          {line.directions.map((d) => (
+            <button key={d.dir} className={d.dir === dir ? 'on' : ''} onClick={() => setParams({ dir: String(d.dir), ...(params.get('stop') ? { stop: params.get('stop') } : {}) })}>
+              Vers {d.label}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      <div className="scroll">
+        <div className="tl" style={{ padding: '14px 20px' }}>
+          {stops.map((s, i) => {
+            const me = s.id === myStop;
+            const color = me ? 'var(--blue)' : line.color;
+            return (
+              <div key={s.id} className="tl-item">
+                <div className="tl-rail">
+                  <div className="rail" style={{ height: 8, background: i === 0 ? 'transparent' : line.color }} />
+                  <div className="node" style={{ borderColor: color }} />
+                  <div className="rail" style={{ flex: 1, background: i === stops.length - 1 ? 'transparent' : line.color }} />
+                </div>
+                <div className="tl-body">
+                  <div className="row" style={{ gap: 8, alignItems: 'baseline' }}>
+                    <div className="grow" style={{ fontSize: 15, fontWeight: me ? 700 : 500 }}>{s.name}</div>
+                    <div className="small" style={{ fontSize: 13 }}>{s.etaSec != null ? fmtMin(s.etaSec) : i === stops.length - 1 ? 'terminus' : '—'}</div>
+                  </div>
+                  {me && <span className="pill" style={{ background: 'var(--blue-soft)', color: '#1E3A8A' }}>Ton arrêt</span>}
+                  {ctrlAt.has(stationOf(s.id)) && <span className="pill" style={{ background: 'var(--slate)', color: '#fff' }}>Contrôle signalé</span>}
+                  {s.buses.map((b) => (
+                    <div key={b.id} className="busrow">
+                      <LineBadge line={line} size="sm" />
+                      <span className="grow">{b.estimated ? 'Position estimée' : `En direct · ${b.riders} passager${b.riders > 1 ? 's' : ''}`}{b.occupancy ? ` · ${b.occupancy === 'plein' ? 'plein' : 'places libres'}` : ''}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="row" style={{ padding: '10px 16px 12px', gap: 10 }}>
+        <button className="btn grow" onClick={() => navigate(`/trajet?line=${line.id}&dir=${dir}`)}>Je suis dans le {line.id}</button>
+        <Link to="/signaler" className="btn ghost">Signaler</Link>
+      </div>
+    </div>
+  );
+}

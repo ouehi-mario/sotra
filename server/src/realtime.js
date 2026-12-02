@@ -1,0 +1,428 @@
+import { LINES } from './data/network.js';
+import { distance, pointAt, project } from './geo.js';
+import {
+  allGeometries, geom, indexInGeom, inService, linesById, nearestStops, nextServiceStart, speedMs, stopsById, travelSec
+} from './network.js';
+import { addPoints, getUser, reports as storedReports, save, setReports } from './store.js';
+
+// ---------------------------------------------------------------------------
+// Paramètres
+// ---------------------------------------------------------------------------
+const RIDER_TIMEOUT_MS = 60_000; // un passager sans nouvelle position depuis 60 s est ignoré
+const MAX_OFFSET_M = 400; // au-delà, le passager n'est pas sur la ligne
+const CLUSTER_GAP_M = 300; // passagers à moins de 300 m l'un de l'autre = même bus
+const POINTS_PER_MIN = 2;
+const POINTS_TRIP = 10;
+const POINTS_REPORT = 10;
+const POINTS_CONFIRMED = 2;
+
+export const REPORT_TYPES = {
+  plein: { label: 'Bus plein', ttlMin: 10 },
+  libre: { label: 'Places libres', ttlMin: 10 },
+  bouchon: { label: 'Embouteillage', ttlMin: 30 },
+  panne: { label: 'Panne / accident', ttlMin: 45 },
+  inonde: { label: 'Route inondée', ttlMin: 120 },
+  arret: { label: 'Arrêt déplacé', ttlMin: 7 * 24 * 60 },
+  controleur: { label: 'Contrôleur', ttlMin: 20 }
+};
+
+// ---------------------------------------------------------------------------
+// État en mémoire
+// ---------------------------------------------------------------------------
+/** socketId -> passager qui partage sa position */
+const riders = new Map();
+const lastReportAt = new Map(); // userId -> timestamp
+/** userId -> trajet interrompu par une coupure de connexion, en attente de reconnexion */
+const paused = new Map();
+const RESUME_WINDOW_MS = 2 * 60_000;
+
+// ---------------------------------------------------------------------------
+// Passagers (trajets partagés)
+// ---------------------------------------------------------------------------
+export function startTrip(socketId, { userId, lineId, dir }) {
+  if (!linesById.has(String(lineId)) || !geom(String(lineId), Number(dir))) return { error: 'Ligne inconnue' };
+  const user = getUser(userId);
+  if (!user) return { error: 'Utilisateur inconnu' };
+  // Reconnexion pendant un trajet : on reprend le même trajet (même heure de départ,
+  // bonus compté une seule fois) au lieu d'en recommencer un.
+  const p = paused.get(user.id);
+  let resumed = null;
+  if (p) {
+    clearTimeout(p.timer);
+    paused.delete(user.id);
+    if (p.rider.lineId === String(lineId) && p.rider.dir === Number(dir)) resumed = p.rider;
+    else finishTrip(p.rider);
+  }
+  riders.set(socketId, {
+    socketId,
+    userId: user.id,
+    lineId: String(lineId),
+    dir: Number(dir),
+    startedAt: resumed?.startedAt ?? Date.now(),
+    lastCredit: resumed?.lastCredit ?? Date.now(),
+    history: resumed?.history ?? []
+  });
+  return { ok: true, resumed: Boolean(resumed) };
+}
+
+export function updateTripPosition(socketId, { lat, lng }) {
+  const r = riders.get(socketId);
+  if (!r || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const g = geom(r.lineId, r.dir);
+  const { progress, offset } = project(g.poly, { lat, lng });
+  const now = Date.now();
+  Object.assign(r, { lat, lng, progress, offset, t: now });
+  r.history.push({ progress, t: now });
+  if (r.history.length > 12) r.history.shift();
+
+  // Points : 2 par minute de partage
+  if (now - r.lastCredit >= 60_000 && offset < MAX_OFFSET_M) {
+    const mins = Math.floor((now - r.lastCredit) / 60_000);
+    const user = getUser(r.userId, false);
+    if (user) {
+      addPoints(user, mins * POINTS_PER_MIN);
+      user.shareSeconds += mins * 60;
+      user.helped += mins * Math.max(1, Math.min(50, watchers - 1));
+      save();
+    }
+    r.lastCredit += mins * 60_000;
+  }
+  return { progress, offset, onRoute: offset < MAX_OFFSET_M };
+}
+
+/** « Je descends » : fin immédiate du trajet. */
+export function endTrip(socketId) {
+  const r = riders.get(socketId);
+  if (!r) return null;
+  riders.delete(socketId);
+  return finishTrip(r);
+}
+
+/** Connexion perdue : le trajet est mis de côté, et terminé s'il n'y a pas de reconnexion à temps. */
+export function pauseTrip(socketId) {
+  const r = riders.get(socketId);
+  if (!r) return;
+  riders.delete(socketId);
+  const prev = paused.get(r.userId);
+  if (prev) {
+    clearTimeout(prev.timer);
+    finishTrip(prev.rider);
+  }
+  const timer = setTimeout(() => {
+    paused.delete(r.userId);
+    finishTrip(r);
+  }, RESUME_WINDOW_MS);
+  timer.unref?.();
+  paused.set(r.userId, { rider: r, timer });
+}
+
+function finishTrip(r) {
+  const user = getUser(r.userId, false);
+  const durationSec = Math.round((Date.now() - r.startedAt) / 1000);
+  let earned = 0;
+  if (user && durationSec >= 120) {
+    user.trips += 1;
+    addPoints(user, POINTS_TRIP);
+    earned = POINTS_TRIP;
+  }
+  return { durationSec, earned };
+}
+
+export function riderCount() {
+  return riders.size;
+}
+
+let watchers = 0;
+export function setWatchers(n) {
+  watchers = n;
+}
+
+// ---------------------------------------------------------------------------
+// Signalements
+// ---------------------------------------------------------------------------
+function activeReports(now = Date.now()) {
+  return storedReports().filter((r) => r.expiresAt > now);
+}
+
+export function cleanReports() {
+  const now = Date.now();
+  const list = storedReports();
+  const keep = list.filter((r) => r.expiresAt > now);
+  if (keep.length !== list.length) setReports(keep);
+}
+
+export function publicReports() {
+  return activeReports().map(({ voters, userId, ...r }) => r);
+}
+
+/** Facteur de vitesse d'une ligne : ralentie s'il y a un bouchon signalé sur son tracé. */
+export function speedFactor(lineId) {
+  const jams = activeReports().filter((r) => r.type === 'bouchon');
+  if (!jams.length) return 1;
+  const g0 = geom(lineId, 0);
+  const hit = jams.some((j) => project(g0.poly, j).offset < 300);
+  return hit ? 0.5 : 1;
+}
+
+export function createReport({ userId, type, lat, lng, lineId, dir, detail }) {
+  const now = Date.now();
+  const user = getUser(userId);
+  if (!user) return { error: 'Utilisateur inconnu' };
+  if (!REPORT_TYPES[type]) return { error: 'Type de signalement inconnu' };
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { error: 'Position manquante' };
+  if (now - (lastReportAt.get(user.id) || 0) < 30_000) return { error: 'Attends 30 secondes entre deux signalements' };
+
+  // Même type déjà signalé à moins de 150 m : on le confirme au lieu d'en créer un autre
+  const dup = activeReports().find((r) => r.type === type && distance(r, { lat, lng }) < 150);
+  if (dup) return voteReport({ userId, reportId: dup.id, still: true });
+
+  const report = {
+    id: `r${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    type,
+    label: REPORT_TYPES[type].label,
+    lat,
+    lng,
+    detail: String(detail || '').slice(0, 140),
+    createdAt: now,
+    expiresAt: now + REPORT_TYPES[type].ttlMin * 60_000,
+    confirms: 0,
+    denies: 0,
+    userId: user.id,
+    voters: [user.id]
+  };
+
+  // Un contrôleur ou un arrêt déplacé est rattaché à l'arrêt le plus proche
+  const [stop] = nearestStops(lat, lng, 1);
+  if (stop && stop.distance < 400) {
+    report.stopId = stop.id;
+    report.stopName = stop.name;
+    if (type === 'controleur') {
+      report.lat = stop.lat;
+      report.lng = stop.lng;
+    }
+  }
+  if (lineId && linesById.has(String(lineId))) {
+    report.lineId = String(lineId);
+    report.dir = Number(dir) === 1 ? 1 : 0;
+    report.progress = project(geom(report.lineId, report.dir).poly, { lat, lng }).progress;
+  }
+
+  setReports([...storedReports(), report]);
+  lastReportAt.set(user.id, now);
+  user.reports += 1;
+  addPoints(user, POINTS_REPORT);
+  return { ok: true, report: publicReport(report), earned: POINTS_REPORT };
+}
+
+const publicReport = ({ voters, userId, ...r }) => r;
+
+/** « Toujours là » (still=true) ou « Fini » (still=false). */
+export function voteReport({ userId, reportId, still }) {
+  const user = getUser(userId);
+  if (!user) return { error: 'Utilisateur inconnu' };
+  const list = storedReports();
+  const r = list.find((x) => x.id === reportId && x.expiresAt > Date.now());
+  if (!r) return { error: 'Signalement expiré' };
+  if (r.voters.includes(user.id)) return { ok: true, report: publicReport(r), already: true };
+  r.voters.push(user.id);
+  const ttl = REPORT_TYPES[r.type].ttlMin * 60_000;
+  if (still) {
+    r.confirms += 1;
+    // prolonge la durée de vie, sans dépasser 2 fois la durée normale
+    r.expiresAt = Math.min(Date.now() + ttl, r.createdAt + 2 * ttl, Math.max(r.expiresAt, Date.now() + ttl / 2));
+    const author = getUser(r.userId, false);
+    if (author) addPoints(author, POINTS_CONFIRMED);
+  } else {
+    r.denies += 1;
+    if (r.denies >= 2 && r.denies > r.confirms) {
+      r.expiresAt = Date.now(); // retiré
+      const author = getUser(r.userId, false);
+      if (author) author.trust = Math.max(0.2, author.trust - 0.1);
+    }
+  }
+  addPoints(user, 1);
+  setReports(list);
+  return { ok: true, report: publicReport(r) };
+}
+
+// ---------------------------------------------------------------------------
+// Bus : positions en direct + bus estimés
+// ---------------------------------------------------------------------------
+function measuredSpeed(members) {
+  const speeds = [];
+  for (const m of members) {
+    const h = m.history;
+    if (h.length >= 2) {
+      const a = h[0], b = h[h.length - 1];
+      const dt = (b.t - a.t) / 1000;
+      if (dt > 5) speeds.push((b.progress - a.progress) / dt);
+    }
+  }
+  if (!speeds.length) return null;
+  speeds.sort((a, b) => a - b);
+  const s = speeds[Math.floor(speeds.length / 2)];
+  return Math.max(1, Math.min(20, s));
+}
+
+function occupancyFor(lineId, dir, progress, now) {
+  const recent = activeReports(now)
+    .filter((r) => (r.type === 'plein' || r.type === 'libre') && r.lineId === lineId && r.dir === dir)
+    .sort((a, b) => b.createdAt - a.createdAt);
+  for (const r of recent) {
+    const moved = ((now - r.createdAt) / 1000) * speedMs();
+    if (Math.abs(progress - (r.progress + moved)) < 600) return r.type;
+  }
+  return null;
+}
+
+/** Heure du dernier départ prévu au terminus (estimation : un bus toutes les headwayMin minutes). */
+function lastDeparture(line, dir, now) {
+  const headway = line.headwayMin * 60_000;
+  // décalage stable propre à chaque ligne (marche aussi avec des numéros comme « 81A »)
+  let seed = 0;
+  for (const ch of String(line.id)) seed = (seed * 31 + ch.charCodeAt(0)) % 1_000_003;
+  const offset = (seed * 97_000 + (dir * headway) / 2) % headway;
+  return Math.floor((now - offset) / headway) * headway + offset;
+}
+
+/** Calcule tous les bus visibles. */
+export function computeVehicles(now = Date.now()) {
+  const vehicles = [];
+  for (const g of allGeometries()) {
+    const line = linesById.get(g.lineId);
+    const factor = speedFactor(g.lineId);
+    const live = [...riders.values()]
+      .filter((r) => r.lineId === g.lineId && r.dir === g.dir && r.t && now - r.t < RIDER_TIMEOUT_MS && r.offset < MAX_OFFSET_M)
+      .sort((a, b) => a.progress - b.progress);
+
+    // Regroupement des passagers proches = un même bus
+    const clusters = [];
+    for (const r of live) {
+      const last = clusters[clusters.length - 1];
+      if (last && r.progress - last[last.length - 1].progress < CLUSTER_GAP_M) last.push(r);
+      else clusters.push([r]);
+    }
+    for (const c of clusters) {
+      const progress = c.reduce((s, r) => s + r.progress, 0) / c.length;
+      const speed = measuredSpeed(c) ?? g.speed * factor;
+      vehicles.push(makeVehicle(g, line, {
+        id: `live-${[...c.map((r) => r.socketId)].sort()[0]}`,
+        progress,
+        speed,
+        riders: c.length,
+        estimated: false,
+        updatedAt: Math.max(...c.map((r) => r.t))
+      }, now));
+    }
+
+    // Bus estimés d'après les horaires, là où aucun passager ne partage
+    const livePos = clusters.map((c) => c.reduce((s, r) => s + r.progress, 0) / c.length);
+    if (inService(line, now)) {
+      const headway = line.headwayMin * 60_000;
+      const fullSec = travelSec(g, 0, g.poly.length, factor);
+      const effSpeed = g.poly.length / fullSec;
+      const base = lastDeparture(line, g.dir, now);
+      for (let k = 0; k < 20; k++) {
+        const dep = base - k * headway;
+        const progress = ((now - dep) / 1000) * effSpeed;
+        if (progress > g.poly.length) break;
+        if (progress < 0) continue;
+        if (livePos.some((lp) => Math.abs(lp - progress) < 1500)) continue; // déjà vu en direct
+        vehicles.push(makeVehicle(g, line, { id: `est-${g.lineId}-${g.dir}-${dep}`, progress, speed: effSpeed, riders: 0, estimated: true, updatedAt: now }, now));
+      }
+    }
+  }
+  return vehicles;
+}
+
+function makeVehicle(g, line, v, now) {
+  const p = pointAt(g.poly, v.progress);
+  const nextIdx = g.stopProgress.findIndex((sp) => sp > v.progress + 20);
+  const next = nextIdx >= 0 ? g.stopIds[nextIdx] : null;
+  return {
+    id: v.id,
+    lineId: line.id,
+    color: line.color,
+    dir: g.dir,
+    lat: p.lat,
+    lng: p.lng,
+    heading: Math.round(p.heading),
+    progress: Math.round(v.progress),
+    speed: v.speed,
+    riders: v.riders,
+    estimated: v.estimated,
+    occupancy: occupancyFor(line.id, g.dir, v.progress, now),
+    nextStopId: next,
+    nextStopName: next ? stopsById.get(next).name : null,
+    updatedAt: v.updatedAt
+  };
+}
+
+/** Prochains passages à un arrêt (toutes lignes). */
+export function arrivals(stopId, vehicles = computeVehicles()) {
+  const out = [];
+  for (const line of LINES) {
+    for (const { dir } of line.directions) {
+      const g = geom(line.id, dir);
+      const idx = indexInGeom(g, stopId); // cet arrêt ou celui d'en face (même station)
+      if (idx < 0 || idx === g.stopIds.length - 1) continue; // pas de départ au terminus d'arrivée
+      const sp = g.stopProgress[idx];
+      const factor = speedFactor(line.id);
+      const before = out.length;
+      for (const v of vehicles) {
+        if (v.lineId !== line.id || v.dir !== dir || v.progress > sp - 20) continue;
+        const base = travelSec(g, v.progress, sp, factor);
+        const adj = v.estimated ? base : base * ((g.speed * factor) / v.speed);
+        out.push({
+          vehicleId: v.id,
+          lineId: line.id,
+          dir,
+          color: line.color,
+          estimated: v.estimated,
+          riders: v.riders,
+          occupancy: v.occupancy,
+          stopsAway: g.stopProgress.filter((p) => p > v.progress + 20 && p <= sp).length,
+          etaSec: Math.round(adj)
+        });
+      }
+      // Aucun bus en route vers cet arrêt : prochain départ prévu au terminus
+      if (out.length === before) {
+        const now = Date.now();
+        const next = lastDeparture(line, dir, now) + line.headwayMin * 60_000;
+        // hors service (la nuit) : premier départ du matin
+        const dep = inService(line, now) && inService(line, next) ? next : nextServiceStart(line, inService(line, now) ? next : now);
+        out.push({
+          vehicleId: `sched-${line.id}-${dir}-${dep}`,
+          lineId: line.id,
+          dir,
+          color: line.color,
+          estimated: true,
+          scheduled: true,
+          riders: 0,
+          occupancy: null,
+          stopsAway: idx,
+          etaSec: Math.round((dep - now) / 1000 + travelSec(g, 0, sp, factor))
+        });
+      }
+    }
+  }
+  return out.sort((a, b) => a.etaSec - b.etaSec);
+}
+
+/** Détail d'une ligne dans un sens : arrêts, bus, temps d'attente. */
+export function lineStatus(lineId, dir, vehicles = computeVehicles()) {
+  const g = geom(lineId, dir);
+  if (!g) return null;
+  const vs = vehicles.filter((v) => v.lineId === lineId && v.dir === dir);
+  const factor = speedFactor(lineId);
+  const stops = g.stopIds.map((id, i) => {
+    const sp = g.stopProgress[i];
+    const coming = vs.filter((v) => v.progress <= sp - 20).sort((a, b) => b.progress - a.progress)[0];
+    const etaSec = coming ? Math.round(travelSec(g, coming.progress, sp, factor)) : null;
+    // un bus se trouve entre l'arrêt i et i+1
+    const between = vs.filter((v) => v.progress >= sp - 20 && (i === g.stopIds.length - 1 || v.progress < g.stopProgress[i + 1] - 20));
+    const s = stopsById.get(id);
+    return { id, name: s.name, lat: s.lat, lng: s.lng, etaSec, buses: between.map((v) => ({ id: v.id, riders: v.riders, estimated: v.estimated, occupancy: v.occupancy })) };
+  });
+  return { lineId, dir, stops, vehicles: vs.length, live: vs.filter((v) => !v.estimated).length };
+}

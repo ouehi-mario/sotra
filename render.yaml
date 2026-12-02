@@ -1,0 +1,19 @@
+# Déploiement sur Render (https://render.com) : New → Blueprint → choisir ce dépôt GitHub.
+# Render lit ce fichier, construit l'app et lance le serveur, qui sert l'app et l'API sur le même port.
+services:
+  - type: web
+    name: gbebus
+    runtime: node
+    plan: free # gratuit : mise en veille après 15 min sans visite, données (comptes, points) effacées à chaque redémarrage
+    buildCommand: npm run install-all && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: OPENROUTER_API_KEY
+        sync: false # Render te demandera la clé au moment de créer le service (elle n'est pas dans le code)
+      - key: OPENROUTER_MODEL
+        value: google/gemma-4-31b-it:free,nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free
+      - key: TRUST_PROXY
+        value: "1"

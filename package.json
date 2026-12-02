@@ -1,0 +1,20 @@
+{
+  "name": "gbebus",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GbêBus : le Waze des bus à Abidjan (app web mobile + serveur temps réel)",
+  "scripts": {
+    "install-all": "npm install && npm install --prefix server && npm install --prefix client",
+    "dev": "concurrently -n serveur,app -c yellow,cyan \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "build": "npm run build --prefix client",
+    "start": "npm start --prefix server",
+    "simulate": "npm run simulate --prefix server",
+    "import-osm": "npm run import-osm --prefix server --"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

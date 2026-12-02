@@ -1,0 +1,432 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { io } from 'socket.io-client';
+import { api } from './api.js';
+import { distance, makePolyline, pointAt, project } from './geo.js';
+
+const Ctx = createContext(null);
+export const useApp = () => useContext(Ctx);
+
+// ---------------------------------------------------------------------------
+// Petites aides de stockage local
+// ---------------------------------------------------------------------------
+const load = (k, d) => {
+  try {
+    const v = localStorage.getItem(k);
+    return v ? JSON.parse(v) : d;
+  } catch {
+    return d;
+  }
+};
+const store = (k, v) => {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+  } catch { /* stockage plein ou désactivé */ }
+};
+
+function userId() {
+  let id = load('gb_uid', null);
+  if (!id) {
+    id = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}${Math.random()}`.replace('.', '')).replace(/[^a-zA-Z0-9-]/g, '');
+    store('gb_uid', id);
+  }
+  return id;
+}
+
+const DEFAULT_SETTINGS = {
+  locMode: 'gps', // 'gps' ou 'demo'
+  demoStop: '', // vide = arrêt par défaut du réseau (le plus desservi)
+  alertAt: '2', // '1' arrêt, '2' arrêts, '5min'
+  notif: { bus: true, ctrl: true, perturb: true, wake: true, rappel: false }
+};
+
+/** Position d'un arrêt (ou de l'arrêt d'en face, même station) dans un sens de ligne, à partir de `start`. */
+export function stopIndex(network, g, stopId, start = 0) {
+  const st = network.stopsById.get(stopId)?.station || stopId;
+  for (let i = start; i < g.stopIds.length; i++) if ((network.stopsById.get(g.stopIds[i])?.station || g.stopIds[i]) === st) return i;
+  return -1;
+}
+
+/** Lignes directes (ligne + sens) qui vont de `from` à `to`, avec la position des deux arrêts. */
+export function directLegs(network, from, to) {
+  const out = [];
+  for (const g of network.geoms.values()) {
+    const i = stopIndex(network, g, from);
+    const j = i >= 0 ? stopIndex(network, g, to, i + 1) : -1;
+    if (j > i) out.push({ lineId: g.lineId, dir: g.dir, i, j });
+  }
+  return out;
+}
+
+export function AppProvider({ children }) {
+  const uid = useMemo(userId, []);
+  const [network, setNetwork] = useState(null);
+  const [netError, setNetError] = useState(null);
+  const [liveVehicles, setLiveVehicles] = useState([]);
+  const [estimated, setEstimated] = useState({ t: 0, list: [] });
+  const [clockTick, setClockTick] = useState(0);
+  const [reports, setReports] = useState([]);
+  const [connected, setConnected] = useState(false);
+  const [user, setUser] = useState(null);
+  const [onboarded, setOnboarded] = useState(() => load('gb_onboarded', false));
+  const [settings, setSettingsState] = useState(() => {
+    const s = load('gb_settings', {});
+    return { ...DEFAULT_SETTINGS, ...s, notif: { ...DEFAULT_SETTINGS.notif, ...(s.notif || {}) } };
+  });
+  const [favLines, setFavLines] = useState(() => load('gb_favlines', []));
+  const [location, setLocation] = useState(null);
+  const [locStatus, setLocStatus] = useState('idle'); // idle | ok | denied | demo
+  const [trip, setTrip] = useState(() => {
+    const t = load('gb_trip', null);
+    return t && Date.now() - t.startedAt < 3 * 3600_000 ? t : null;
+  });
+  const [notifications, setNotifications] = useState(() => load('gb_notifs', []));
+  const [toast, setToast] = useState(null);
+  const socketRef = useRef(null);
+  const tripRef = useRef(trip);
+  tripRef.current = trip;
+
+  // --- Réseau de lignes -------------------------------------------------------
+  useEffect(() => {
+    api.network()
+      .then((n) => {
+        const stopsById = new Map(n.stops.map((s) => [s.id, s]));
+        const linesById = new Map(n.lines.map((l) => [l.id, l]));
+        const geoms = new Map();
+        for (const l of n.lines) {
+          for (const d of l.directions) {
+            // tracé réel de la ligne (rues), position de chaque arrêt en mètres depuis le départ
+            const poly = makePolyline(d.shape.map(([lat, lng]) => ({ lat, lng })));
+            geoms.set(`${l.id}:${d.dir}`, { lineId: l.id, dir: d.dir, label: d.label, stopIds: d.stopIds, poly, stopProgress: d.stopProgress, shape: d.shape });
+          }
+        }
+        // une seule entrée par station (les arrêts de même nom des deux côtés de la route)
+        const stations = n.stops.filter((s) => s.station === s.id || !stopsById.has(s.station));
+        setNetwork({ ...n, stopsById, linesById, geoms, stations });
+      })
+      .catch((e) => setNetError(e.message));
+  }, []);
+
+  // --- Temps réel -----------------------------------------------------------------
+  useEffect(() => {
+    const s = io({ transports: ['websocket', 'polling'] });
+    socketRef.current = s;
+    s.on('connect', () => {
+      setConnected(true);
+      const t = tripRef.current;
+      if (t) s.emit('trip:start', { userId: uid, lineId: t.lineId, dir: t.dir });
+    });
+    s.on('disconnect', () => setConnected(false));
+    s.on('vehicles', setLiveVehicles);
+    s.on('estimated', setEstimated);
+    s.on('reports', setReports);
+    return () => s.disconnect();
+  }, [uid]);
+
+  // Bus estimés : reçus toutes les 15 s en format compact, avancés ici le long du tracé toutes les 2 s
+  useEffect(() => {
+    const t = setInterval(() => setClockTick((n) => n + 1), 2000);
+    return () => clearInterval(t);
+  }, []);
+  const vehicles = useMemo(() => {
+    if (!network) return liveVehicles;
+    const dt = Math.max(0, (Date.now() - estimated.t) / 1000);
+    const est = [];
+    for (const [lineId, dir, progress, speed] of estimated.list) {
+      const g = network.geoms.get(`${lineId}:${dir}`);
+      const line = network.linesById.get(lineId);
+      if (!g || !line) continue;
+      const prog = progress + speed * dt;
+      if (prog > g.poly.length) continue;
+      const p = pointAt(g.poly, prog);
+      const nextIdx = g.stopProgress.findIndex((sp) => sp > prog + 20);
+      const next = nextIdx >= 0 ? g.stopIds[nextIdx] : null;
+      est.push({
+        id: `est-${lineId}-${dir}-${Math.round(progress)}`, lineId, dir, color: line.color, lat: p.lat, lng: p.lng, heading: 0,
+        progress: prog, speed, riders: 0, estimated: true, occupancy: null,
+        nextStopId: next, nextStopName: next ? network.stopsById.get(next)?.name : null
+      });
+    }
+    return [...liveVehicles, ...est];
+  }, [network, liveVehicles, estimated, clockTick]);
+
+  // --- Utilisateur ----------------------------------------------------------------
+  const refreshUser = useCallback(() => api.user(uid).then(setUser).catch(() => {}), [uid]);
+  useEffect(() => {
+    api.saveUser({ id: uid }).then(setUser).catch(() => {});
+    const t = setInterval(refreshUser, 30_000);
+    return () => clearInterval(t);
+  }, [uid, refreshUser]);
+
+  const saveFavorites = useCallback(async (list) => {
+    const u = await api.favorites(uid, list);
+    setUser(u);
+  }, [uid]);
+
+  const updateProfile = useCallback(async (fields) => {
+    const u = await api.saveUser({ id: uid, ...fields });
+    setUser(u);
+  }, [uid]);
+
+  // --- Réglages --------------------------------------------------------------------
+  const setSettings = useCallback((patch) => {
+    setSettingsState((s) => {
+      const next = { ...s, ...patch, notif: { ...s.notif, ...(patch.notif || {}) } };
+      store('gb_settings', next);
+      return next;
+    });
+  }, []);
+
+  const toggleFavLine = useCallback((lineId) => {
+    setFavLines((l) => {
+      const next = l.includes(lineId) ? l.filter((x) => x !== lineId) : [...l, lineId];
+      store('gb_favlines', next);
+      return next;
+    });
+  }, []);
+
+  const finishOnboarding = useCallback((allowGps) => {
+    store('gb_onboarded', true);
+    setOnboarded(true);
+    setSettings({ locMode: allowGps ? 'gps' : 'demo' });
+  }, [setSettings]);
+
+  // --- Position ----------------------------------------------------------------------
+  const tripDemo = trip && settings.locMode === 'demo';
+  useEffect(() => {
+    if (!onboarded || !network) return;
+    const demo = () => {
+      const s = network.stopsById.get(settings.demoStop) || network.stopsById.get(network.defaultStop) || network.stops[0];
+      setLocation((l) => (tripDemo && l ? l : { lat: s.lat, lng: s.lng, source: 'demo' }));
+    };
+    if (settings.locMode !== 'gps' || !('geolocation' in navigator)) {
+      setLocStatus('demo');
+      demo();
+      return;
+    }
+    const id = navigator.geolocation.watchPosition(
+      (p) => {
+        setLocStatus('ok');
+        setLocation({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy, speed: p.coords.speed, source: 'gps', t: Date.now() });
+      },
+      () => {
+        setLocStatus('denied');
+        demo();
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 }
+    );
+    return () => navigator.geolocation.clearWatch(id);
+  }, [onboarded, network, settings.locMode, settings.demoStop, tripDemo]);
+
+  // --- Notifications -------------------------------------------------------------------
+  const seen = useRef(new Set(load('gb_notif_keys', [])));
+  const onboardedRef = useRef(onboarded);
+  onboardedRef.current = onboarded;
+  const notify = useCallback((type, title, body, key) => {
+    if (!onboardedRef.current) return;
+    if (key) {
+      if (seen.current.has(key)) return;
+      seen.current.add(key);
+      store('gb_notif_keys', [...seen.current].slice(-200));
+    }
+    const item = { id: `${Date.now()}${Math.random()}`, type, title, body, at: Date.now() };
+    setNotifications((list) => {
+      const next = [item, ...list].slice(0, 30);
+      store('gb_notifs', next);
+      return next;
+    });
+    setToast({ title, body });
+    if ('vibrate' in navigator) navigator.vibrate?.(type === 'wake' ? [300, 150, 300, 150, 300] : 150);
+    if ('Notification' in window && Notification.permission === 'granted') {
+      navigator.serviceWorker?.getRegistration().then((reg) => {
+        if (reg) reg.showNotification(title, { body, icon: '/icons/icon-192.png', tag: key || item.id });
+        else new Notification(title, { body, icon: '/icons/icon-192.png' });
+      }).catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const favorites = user?.favorites || [];
+
+  // Arrêts et lignes qui comptent pour l'utilisateur
+  const watched = useMemo(() => {
+    if (!network) return { stops: new Set(), lines: new Set() };
+    const stops = new Set();
+    const lines = new Set(favLines);
+    for (const f of favorites) {
+      for (const leg of directLegs(network, f.from, f.to)) {
+        lines.add(leg.lineId);
+        const g = network.geoms.get(`${leg.lineId}:${leg.dir}`);
+        g.stopIds.slice(leg.i, leg.j + 1).forEach((s) => stops.add(network.stopsById.get(s)?.station || s));
+      }
+    }
+    if (trip) {
+      const g = network.geoms.get(`${trip.lineId}:${trip.dir}`);
+      g?.stopIds.forEach((s) => stops.add(network.stopsById.get(s)?.station || s));
+      lines.add(trip.lineId);
+    }
+    return { stops, lines };
+  }, [network, favorites, favLines, trip]);
+
+  // Contrôleurs et perturbations
+  useEffect(() => {
+    if (!network) return;
+    for (const r of reports) {
+      if (Date.now() - r.createdAt > 15 * 60_000) continue;
+      if (r.type === 'controleur' && settings.notif.ctrl && r.stopId && watched.stops.has(network.stopsById.get(r.stopId)?.station || r.stopId)) {
+        notify('ctrl', 'Contrôleur sur ton trajet', `Contrôle signalé à ${r.stopName}. Prépare ton ticket.`, `ctrl:${r.id}`);
+      }
+      if (['bouchon', 'panne', 'inonde'].includes(r.type) && settings.notif.perturb) {
+        for (const lineId of watched.lines) {
+          const line = network.linesById.get(lineId);
+          const near = line?.stops.find((id) => distance(network.stopsById.get(id), r) < 400);
+          if (near) {
+            notify('perturb', 'Ta ligne favorite est perturbée', `${lineId} : ${r.label.toLowerCase()} près de ${network.stopsById.get(near).name}.`, `perturb:${r.id}:${lineId}`);
+            break;
+          }
+        }
+      }
+    }
+  }, [reports, network, watched, settings.notif.ctrl, settings.notif.perturb, notify]);
+
+  // « Ton bus arrive » pour les trajets favoris (vérifié toutes les 20 s)
+  useEffect(() => {
+    if (!network || !settings.notif.bus || favorites.length === 0) return;
+    const check = async () => {
+      for (const f of favorites) {
+        const legs = directLegs(network, f.from, f.to);
+        if (!legs.length) continue;
+        const arr = await api.arrivals(f.from).catch(() => []);
+        const hit = arr.find((a) => legs.some((l) => l.lineId === a.lineId && l.dir === a.dir) &&
+          (settings.alertAt === '5min' ? a.etaSec <= 300 : a.stopsAway <= Number(settings.alertAt)));
+        if (hit) {
+          const stop = network.stopsById.get(f.from).name;
+          notify('bus', 'Ton bus arrive', `Le ${hit.lineId} est à ${hit.stopsAway} arrêt${hit.stopsAway > 1 ? 's' : ''} de ${stop}. Arrivée dans ${Math.max(1, Math.round(hit.etaSec / 60))} min.`, `bus:${hit.vehicleId}:${f.from}`);
+        }
+      }
+    };
+    check();
+    const t = setInterval(check, 20_000);
+    return () => clearInterval(t);
+  }, [network, favorites, settings.notif.bus, settings.alertAt, notify]);
+
+  // « Rappel de partage » : on roule vite le long d'une ligne sans partager
+  const lastNudge = useRef(0);
+  useEffect(() => {
+    if (!network || !settings.notif.rappel || trip || !location || location.source !== 'gps') return;
+    if (!(location.speed > 4) || Date.now() - lastNudge.current < 30 * 60_000) return;
+    for (const g of network.geoms.values()) {
+      if (project(g.poly, location).offset < 80) {
+        lastNudge.current = Date.now();
+        notify('rappel', 'Tu es dans un bus ?', `On dirait que tu roules sur la ligne ${g.lineId}. Partage ton trajet pour aider les autres.`);
+        break;
+      }
+    }
+  }, [location, network, trip, settings.notif.rappel, notify]);
+
+  // --- Trajet partagé ---------------------------------------------------------------------
+  const startTrip = useCallback((lineId, dir, destId) => new Promise((resolve, reject) => {
+    const s = socketRef.current;
+    if (!s?.connected) return reject(new Error('Pas de connexion au serveur'));
+    s.emit('trip:start', { userId: uid, lineId, dir }, (out) => {
+      if (out?.error) return reject(new Error(out.error));
+      const g = network.geoms.get(`${lineId}:${dir}`);
+      const t = { lineId, dir, destId: destId || g.stopIds[g.stopIds.length - 1], startedAt: Date.now(), woke: false, wake: true };
+      store('gb_trip', t);
+      setTrip(t);
+      resolve(t);
+    });
+  }), [uid, network]);
+
+  const endTrip = useCallback(() => new Promise((resolve) => {
+    const s = socketRef.current;
+    const done = (out) => {
+      store('gb_trip', null);
+      setTrip(null);
+      refreshUser();
+      resolve(out || { earned: 0 });
+    };
+    if (!s?.connected) return done();
+    s.emit('trip:end', {}, done);
+  }), [refreshUser]);
+
+  const updateTrip = useCallback((patch) => {
+    setTrip((t) => {
+      if (!t) return t;
+      const next = { ...t, ...patch };
+      store('gb_trip', next);
+      return next;
+    });
+  }, []);
+
+  // Mode démo : le téléphone « avance » tout seul sur la ligne pendant le trajet
+  useEffect(() => {
+    if (!trip || settings.locMode !== 'demo' || !network) return;
+    const g = network.geoms.get(`${trip.lineId}:${trip.dir}`);
+    const startStop = network.stopsById.get(settings.demoStop) || network.stopsById.get(network.defaultStop);
+    let progress = startStop ? project(g.poly, startStop).progress : 0;
+    const tick = () => {
+      progress = Math.min(g.poly.length, progress + 30);
+      const p = pointAt(g.poly, progress);
+      setLocation({ ...p, source: 'demo', t: Date.now() });
+    };
+    tick();
+    const t = setInterval(tick, 2000);
+    return () => clearInterval(t);
+  }, [trip?.lineId, trip?.dir, trip?.startedAt, settings.locMode, settings.demoStop, network]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Envoi de la position au serveur (toutes les 4 s maximum)
+  const lastSent = useRef(0);
+  useEffect(() => {
+    if (!trip || !location) return;
+    if (Date.now() - lastSent.current < 4000) return;
+    lastSent.current = Date.now();
+    socketRef.current?.emit('trip:pos', { lat: location.lat, lng: location.lng });
+  }, [trip, location]);
+
+  // Progression du trajet + réveil avant l'arrêt
+  const tripInfo = useMemo(() => {
+    if (!trip || !network || !location) return null;
+    const g = network.geoms.get(`${trip.lineId}:${trip.dir}`);
+    if (!g) return null;
+    const { progress, offset } = project(g.poly, location);
+    const destIdx = Math.max(stopIndex(network, g, trip.destId), 0);
+    const destProg = g.stopProgress[destIdx];
+    const remaining = g.stopIds
+      .map((id, i) => ({ id, i, prog: g.stopProgress[i] }))
+      .filter((s) => s.prog > progress + 30 && s.i <= destIdx);
+    const myBus = vehicles
+      .filter((v) => !v.estimated && v.lineId === trip.lineId && v.dir === trip.dir)
+      .sort((a, b) => Math.abs(a.progress - progress) - Math.abs(b.progress - progress))[0];
+    const speed = myBus?.speed && myBus.speed > 1 ? myBus.speed : 5;
+    const leftM = Math.max(0, destProg - progress);
+    const etaSec = leftM / speed + Math.max(0, remaining.length - 1) * 40;
+    return {
+      progress, offset, onRoute: offset < 400, destIdx, remaining, etaSec,
+      ratio: g.poly.length ? Math.min(1, progress / Math.max(1, destProg)) : 0,
+      riders: myBus ? myBus.riders : 1,
+      arrived: leftM < 60
+    };
+  }, [trip, network, location, vehicles]);
+
+  useEffect(() => {
+    if (!trip || !tripInfo || trip.woke || !settings.notif.wake || !trip.wake) return;
+    if (tripInfo.remaining.length <= 1) {
+      updateTrip({ woke: true });
+      const name = network.stopsById.get(trip.destId)?.name;
+      notify('wake', 'Réveille-toi, ton arrêt arrive !', `Prochain arrêt : ${name}. Prépare-toi à descendre.`);
+    }
+  }, [trip, tripInfo, settings.notif.wake, network, notify, updateTrip]);
+
+  const value = {
+    uid, network, netError, vehicles, reports, connected, user, refreshUser, favorites, saveFavorites, updateProfile,
+    onboarded, finishOnboarding, settings, setSettings, favLines, toggleFavLine,
+    location, locStatus, trip, tripInfo, startTrip, endTrip, updateTrip,
+    notifications, notify, toast, setToast, setNotifications, watched
+  };
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}

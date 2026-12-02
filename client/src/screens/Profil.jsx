@@ -1,0 +1,150 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Icon } from '../components/ui.jsx';
+import { api } from '../lib/api.js';
+import { useApp } from '../lib/store.jsx';
+import { StopSelect } from './FavoriteEditor.jsx';
+
+const BADGE_STYLE = {
+  passager: { bg: '#FDE3D3', icon: 'seat' },
+  guide: { bg: '#D6EFE3', icon: 'pin' },
+  chef: { bg: '#FDECC8', icon: 'lines' },
+  roi: { bg: '#E6E1F5', icon: 'star' }
+};
+
+export default function Profil() {
+  const { user, uid, refreshUser, updateProfile, settings, setSettings, network, locStatus, setToast } = useApp();
+  const [rewards, setRewards] = useState([]);
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState('');
+  const [commune, setCommune] = useState('');
+
+  useEffect(() => { api.rewards().then(setRewards).catch(() => {}); refreshUser(); }, [refreshUser]);
+  useEffect(() => { if (user) { setName(user.name); setCommune(user.commune); } }, [user]);
+
+  if (!user) return <div className="empty">Chargement…</div>;
+  const lvl = user.level;
+  const pct = lvl.next ? Math.round(((user.points - lvl.min) / (lvl.next.min - lvl.min)) * 100) : 100;
+  const initials = user.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  const communes = [...new Set(network.stops.map((s) => s.commune))].sort();
+
+  const redeem = async (r) => {
+    try {
+      const out = await api.redeem({ userId: uid, rewardId: r.id });
+      setToast({ title: 'Récompense obtenue !', body: `${r.label} · code ${out.code} (démo : à brancher sur un vrai partenaire)` });
+      refreshUser();
+    } catch (e) {
+      setToast({ title: 'Pas encore', body: e.message });
+    }
+  };
+
+  const saveProfile = async () => {
+    await updateProfile({ name, commune }).catch(() => {});
+    setEditing(false);
+  };
+
+  return (
+    <div className="screen">
+      <div className="scroll">
+        <div className="pad" style={{ paddingTop: 20 }}>
+          <section className="card dark col" style={{ gap: 14, padding: 18, borderRadius: 22 }}>
+            <div className="row">
+              <div style={{ width: 52, height: 52, borderRadius: 26, background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', font: "700 20px 'Space Grotesk', sans-serif" }}>{initials || 'GB'}</div>
+              <div className="grow">
+                <div style={{ fontWeight: 600, fontSize: 17 }}>{user.name}</div>
+                <div className="small light" style={{ fontSize: 13 }}>Niveau {lvl.index} · {lvl.name}</div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div className="big" style={{ fontSize: 26 }}>{user.points.toLocaleString('fr-FR')}</div>
+                <div className="small light">points</div>
+              </div>
+            </div>
+            <div className="col" style={{ gap: 6 }}>
+              <div className="progress"><div style={{ width: `${Math.min(100, Math.max(3, pct))}%` }} /></div>
+              <div className="small light">{lvl.next ? <>Encore {lvl.next.missing} points pour devenir <strong style={{ color: '#fff' }}>{lvl.next.name}</strong></> : 'Niveau maximum atteint, bravo !'}</div>
+            </div>
+          </section>
+
+          <section className="card row">
+            <span style={{ width: 40, height: 40, borderRadius: 20, background: 'var(--green-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Icon name="people" size={20} color="#0F7B53" /></span>
+            <div style={{ fontSize: 14, lineHeight: 1.4 }}>
+              {user.helped > 0
+                ? <>Grâce à toi, <strong>{user.helped} personne{user.helped > 1 ? 's' : ''}</strong> {user.helped > 1 ? 'ont' : 'a'} pu savoir où était leur bus.</>
+                : <>Partage ton prochain trajet en bus : chaque minute aide les autres passagers à voir le bus arriver.</>}
+            </div>
+          </section>
+
+          <div className="grid3">
+            <div className="card stat"><div className="big" style={{ fontSize: 22 }}>{user.trips}</div><div className="small">trajets partagés</div></div>
+            <div className="card stat"><div className="big" style={{ fontSize: 22 }}>{user.reports}</div><div className="small">signalements</div></div>
+            <div className="card stat"><div className="big" style={{ fontSize: 22 }}>{user.rank}<sup style={{ fontSize: 12 }}>{user.rank === 1 ? 'er' : 'e'}</sup></div><div className="small">à {user.commune}</div></div>
+          </div>
+
+          <section className="col" style={{ gap: 10 }}>
+            <h2 className="h2">Badges</h2>
+            <div className="badges">
+              {user.badges.map((b) => (
+                <div key={b.id} style={{ opacity: b.got ? 1 : 0.4 }}>
+                  <div className="circle" style={{ background: BADGE_STYLE[b.id].bg }}><Icon name={BADGE_STYLE[b.id].icon} size={24} /></div>
+                  {b.label}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="card col" style={{ gap: 10 }}>
+            <div className="row" style={{ justifyContent: 'space-between' }}><h2 className="h2">Récompenses</h2><span className="small">avec tes points</span></div>
+            {rewards.map((r) => (
+              <div key={r.id} className="row">
+                <Icon name="gift" size={18} />
+                <div className="grow" style={{ fontSize: 14 }}>{r.label}</div>
+                <button className="btn sm" style={user.points >= r.cost ? { background: 'var(--accent)' } : { background: '#fff', color: 'var(--muted)', border: '1px solid var(--line2)' }} onClick={() => redeem(r)}>
+                  {r.cost.toLocaleString('fr-FR')} pts
+                </button>
+              </div>
+            ))}
+          </section>
+
+          <section className="col" style={{ gap: 8 }}>
+            <h2 className="h2">Réglages</h2>
+            <div className="card col" style={{ gap: 12 }}>
+              {editing ? (
+                <>
+                  <label className="field" htmlFor="name">Ton prénom (visible dans le classement)
+                    <input id="name" className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={30} />
+                  </label>
+                  <label className="field" htmlFor="commune">Ta commune
+                    <select id="commune" className="input" value={commune} onChange={(e) => setCommune(e.target.value)}>
+                      {communes.map((c) => <option key={c}>{c}</option>)}
+                    </select>
+                  </label>
+                  <button className="btn" onClick={saveProfile}>Enregistrer</button>
+                </>
+              ) : (
+                <button className="row" style={{ border: 'none', background: 'none', padding: 0, textAlign: 'left' }} onClick={() => setEditing(true)}>
+                  <Icon name="user" size={20} /><span className="grow" style={{ fontWeight: 600 }}>Modifier mon profil</span><span className="small">{user.commune}</span>
+                </button>
+              )}
+              <hr style={{ border: 'none', borderTop: '1px solid var(--line)', margin: 0 }} />
+              <div className="field">Ma position
+                <div className="seg" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                  <button className={settings.locMode === 'gps' ? 'on' : ''} onClick={() => setSettings({ locMode: 'gps' })}>GPS du téléphone</button>
+                  <button className={settings.locMode === 'demo' ? 'on' : ''} onClick={() => setSettings({ locMode: 'demo' })}>Mode démo</button>
+                </div>
+                {locStatus === 'denied' && <span className="small" style={{ color: '#B42318' }}>GPS refusé ou indisponible (le GPS demande une adresse https) : position de démo utilisée.</span>}
+              </div>
+              {(settings.locMode === 'demo' || locStatus === 'denied') && (
+                <StopSelect id="demo-stop" label="Position de démo : je suis à" value={settings.demoStop} onChange={(v) => v && setSettings({ demoStop: v })} />
+              )}
+              <hr style={{ border: 'none', borderTop: '1px solid var(--line)', margin: 0 }} />
+              <Link to="/notifications" className="row" style={{ color: 'var(--ink)' }}><Icon name="bell" size={20} /><span className="grow" style={{ fontWeight: 600 }}>Notifications</span><Icon name="back" size={16} style={{ transform: 'rotate(180deg)' }} /></Link>
+            </div>
+            <p className="small" style={{ lineHeight: 1.5, padding: '0 4px' }}>
+              Vie privée : ta position n'est envoyée que pendant un trajet partagé, sans ton nom. Les autres voient un bus, jamais une personne, et le serveur ne garde pas l'historique de tes trajets.
+            </p>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

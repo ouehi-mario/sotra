@@ -1,0 +1,10 @@
+{
+  "_aide": "Prix du trajet en francs CFA. OpenStreetMap ne donne pas les tarifs : remplis-les ici (null = inconnu, l'app affiche « tarif non renseigné »). Un prix dans « lignes » remplace celui du réseau. Redémarre le serveur après modification.",
+  "reseaux": {
+    "monbus": null,
+    "Navette": null,
+    "Wibus": null,
+    "Express": null
+  },
+  "lignes": {}
+}

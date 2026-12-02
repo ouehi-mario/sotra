@@ -1,0 +1,174 @@
+// Chatbot : on calcule d'abord les faits (itinéraires, bus en direct…) à partir des
+// données réelles du serveur, puis on demande au modèle (OpenRouter, gratuit) de
+// répondre de façon naturelle. Sans clé ou si le modèle ne répond pas, une réponse
+// simple est construite à partir des mêmes faits : le chat marche toujours.
+import {
+  directionLabel, findCommunesInText, findLinesInText, findStopsInText, placeItineraries,
+  linesById, linesInCommune, nearestStops, norm, stopsById
+} from './network.js';
+import { arrivals, computeVehicles, lineStatus, publicReports, speedFactor } from './realtime.js';
+
+const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const DEFAULT_MODELS = 'google/gemma-4-31b-it:free,nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free';
+const MODELS = (process.env.OPENROUTER_MODEL || DEFAULT_MODELS).split(',').map((m) => m.trim()).filter(Boolean).slice(0, 3);
+
+const mins = (sec) => Math.max(1, Math.round(sec / 60));
+const stopName = (id) => stopsById.get(id)?.name || id;
+const price = (fare) => (fare ? `${fare} F` : 'tarif non renseigné');
+
+/** Analyse la question et rassemble les faits utiles. */
+export function buildFacts(text, location) {
+  const facts = [];
+  let card = null;
+  const t = norm(text);
+  const vehicles = computeVehicles();
+  let stops = findStopsInText(text);
+  const lines = findLinesInText(text);
+  const communes = findCommunesInText(text);
+  const near = location && Number.isFinite(location.lat) ? nearestStops(location.lat, location.lng, 3) : null;
+
+  // « depuis ici » : un seul arrêt cité + position connue => départ de l'arrêt le plus proche
+  if (stops.length === 1 && near && /\b(aller|vers|pour|a|au|jusqu)\b/.test(t)) {
+    if (near[0].id !== stops[0].id) stops = [near[0], stops[0]];
+  }
+
+  if (stops.length >= 2) {
+    const from = stops[0], to = stops[stops.length - 1];
+    const opts = placeItineraries(from, to, speedFactor);
+    if (opts.length) {
+      const enriched = opts.map((o) => {
+        const first = o.legs[0];
+        const next = arrivals(first.from, vehicles).find((a) => a.lineId === first.lineId && a.dir === first.dir);
+        return { ...o, nextBus: next || null };
+      });
+      card = { type: 'itinerary', from: enriched[0].legs[0].from, to: enriched[0].legs[enriched[0].legs.length - 1].to, options: enriched };
+      enriched.forEach((o, i) => {
+        const legs = o.legs.map((l) => `ligne ${l.lineId} direction ${l.direction}, de ${stopName(l.from)} à ${stopName(l.to)} (${l.stops} arrêts)`).join(', puis correspondance, ');
+        const nb = o.nextBus ? `prochain bus à ${stopName(o.legs[0].from)} dans ${mins(o.nextBus.etaSec)} min (${o.nextBus.estimated ? 'estimé d\'après les horaires' : `en direct, vu par ${o.nextBus.riders} passager(s)`}${o.nextBus.occupancy === 'plein' ? ', signalé plein' : o.nextBus.occupancy === 'libre' ? ', places libres signalées' : ''})` : 'pas de bus repéré pour le moment';
+        facts.push(`Option ${i + 1} : ${legs}. Trajet environ ${mins(o.rideSec)} min, ${price(o.fare)}. ${nb}.`);
+      });
+    } else {
+      facts.push(`Aucun trajet trouvé de ${from.place || from.name} à ${to.place || to.name}, même avec une correspondance.`);
+    }
+  } else if (lines.length) {
+    const line = lines[0];
+    const parts = [];
+    for (const { dir } of line.directions) {
+      const st = lineStatus(line.id, dir, vehicles);
+      const vs = vehicles.filter((v) => v.lineId === line.id && v.dir === dir);
+      const desc = vs.map((v) => `${v.estimated ? 'bus estimé' : `bus en direct (${v.riders} passager(s))`} avant ${v.nextStopName || 'le terminus'}`).join(' ; ');
+      parts.push(`Vers ${directionLabel(line.id, dir)} : ${vs.length ? desc : 'aucun bus repéré'}.`);
+      if (dir === 0) card = { type: 'line', lineId: line.id, dir, status: st };
+    }
+    facts.push(`Ligne ${line.id} (${line.network}, ${line.name}), ${price(line.fare)}, un bus toutes les ${line.headwayMin} min ${line.headwayKnown ? 'environ' : '(estimation, fréquence réelle inconnue)'}. Arrêts vers ${directionLabel(line.id, 0)} : ${line.directions[0].stopIds.map(stopName).join(' → ')}.`);
+    facts.push(...parts);
+  } else if (communes.length && (stops.length === 0 || stops[0].place)) {
+    // « Lignes à Cocody », « bus pour Angré ? » : un lieu (commune ou quartier), pas un arrêt précis
+    const place = stops[0]?.place || communes[0];
+    const ls = linesInCommune(place);
+    card = { type: 'commune', commune: place, lines: ls.map((l) => l.id) };
+    facts.push(`${ls.length} ligne(s) passent à ${place} : ${ls.slice(0, 30).map((l) => `${l.id} (${l.name})`).join(' ; ') || 'aucune'}${ls.length > 30 ? ' ; …' : ''}.`);
+    if (stops[0]) facts.push(`Arrêt principal de ${place} : ${stops[0].name}.`);
+  } else if (stops.length === 1) {
+    const arr = arrivals(stops[0].id, vehicles).slice(0, 4);
+    card = { type: 'stop', stopId: stops[0].id, arrivals: arr };
+    facts.push(`Arrêt ${stops[0].name} (${stops[0].commune}). Prochains passages : ${arr.map((a) => `ligne ${a.lineId} vers ${directionLabel(a.lineId, a.dir)} dans ${mins(a.etaSec)} min${a.estimated ? ' (estimé)' : ' (en direct)'}`).join(' ; ') || 'aucun bus repéré'}.`);
+  }
+
+  if (/(proche|pres de moi|autour|a cote)/.test(t)) {
+    if (near) {
+      card = card || { type: 'nearby', stops: near };
+      facts.push(`Arrêts les plus proches de l'utilisateur : ${near.map((s) => `${s.name} à ${s.distance} m (lignes ${s.lines.join(', ')})`).join(' ; ')}.`);
+    } else facts.push("La position de l'utilisateur n'est pas connue : il doit autoriser la localisation.");
+  }
+
+  if (/(controle|controleur)/.test(t)) {
+    const ctrl = publicReports().filter((r) => r.type === 'controleur');
+    facts.push(ctrl.length ? `Contrôles signalés : ${ctrl.map((r) => `${r.stopName || 'position sur la carte'}, il y a ${mins((Date.now() - r.createdAt) / 1000)} min, confirmé ${r.confirms} fois`).join(' ; ')}.` : 'Aucun contrôle signalé en ce moment.');
+  }
+
+  return { facts, card };
+}
+
+/** Résumé court du réseau (la liste complète des lignes serait trop longue pour le modèle). */
+function networkSummary() {
+  return `${linesById.size} lignes de bus SOTRA (monbus, Wibus, Navette, Express), d'après OpenStreetMap. Les prix ne sont connus que s'ils figurent dans les faits.`;
+}
+
+function fallbackAnswer(facts, card) {
+  if (card?.type === 'itinerary') {
+    const o = card.options[0];
+    const legs = o.legs.map((l, i) => `${i ? 'Ensuite, prends' : 'Prends'} le ${l.lineId} à ${stopName(l.from)} (direction ${l.direction}) et descends à ${stopName(l.to)}.`).join(' ');
+    const nb = o.nextBus;
+    const when = nb ? ` Le prochain passe dans ${mins(nb.etaSec)} min${nb.estimated ? ' (estimé)' : ' (en direct)'}.` : '';
+    return `${legs}${when} Trajet d'environ ${mins(o.rideSec)} min${o.fare ? ` pour ${o.fare} F` : ''}.`;
+  }
+  if (!facts.length) {
+    return "Je peux t'aider à trouver ton bus. Dis-moi par exemple : « Quel bus pour aller de Siporex au Plateau ? », « Le 81 est où ? » ou « Quelles lignes passent à Cocody ? ».";
+  }
+  return facts.join('\n');
+}
+
+/**
+ * @param {{role:string,content:string}[]} messages historique (le dernier = question)
+ */
+export async function answer(messages, location) {
+  const history = (Array.isArray(messages) ? messages : [])
+    .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+    .slice(-8)
+    .map((m) => ({ role: m.role, content: m.content.slice(0, 1000) }));
+  const last = [...history].reverse().find((m) => m.role === 'user');
+  if (!last) return { reply: fallbackAnswer([], null), card: null, source: 'local' };
+
+  const { facts, card } = buildFacts(last.content, location);
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) return { reply: fallbackAnswer(facts, card), card, source: 'local' };
+
+  const system = [
+    "Tu es GbêBus, l'assistant des bus d'Abidjan. Tu réponds en français simple et chaleureux, tu comprends le nouchi.",
+    'Réponds en 3 phrases maximum. Utilise UNIQUEMENT les faits ci-dessous et le réseau ci-dessous. Si une information manque, dis-le et propose une question.',
+    "N'invente jamais un numéro de ligne, un arrêt, un horaire ou un prix.",
+    'Écris du texte simple : pas de titres, pas de listes, pas de tableaux. Tu peux seulement mettre en **gras** un numéro de ligne ou un arrêt.',
+    '',
+    'RÉSEAU :',
+    networkSummary(),
+    '',
+    `FAITS EN DIRECT (${new Date().toLocaleTimeString('fr-FR', { timeZone: 'Africa/Abidjan' })}) :`,
+    facts.length ? facts.join('\n') : "Aucun fait particulier : la question ne cite pas d'arrêt, de ligne ou de commune connue."
+  ].join('\n');
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 25_000);
+  try {
+    const res = await fetch(OPENROUTER_URL, {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': process.env.PUBLIC_URL || 'http://localhost:3001',
+        'X-Title': 'GbeBus'
+      },
+      body: JSON.stringify({
+        // Plusieurs modèles séparés par des virgules : OpenRouter essaie le suivant si un modèle
+        // gratuit est saturé ou indisponible (au plus 3).
+        models: MODELS,
+        messages: [{ role: 'system', content: system }, ...history],
+        temperature: 0.3,
+        max_tokens: 300
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    const reply = data?.choices?.[0]?.message?.content?.trim();
+    if (!res.ok || !reply) {
+      console.warn('[chat] OpenRouter indisponible :', res.status, data?.error?.message || '');
+      return { reply: fallbackAnswer(facts, card), card, source: 'local' };
+    }
+    return { reply, card, source: 'openrouter' };
+  } catch (e) {
+    console.warn('[chat] OpenRouter erreur :', e.message);
+    return { reply: fallbackAnswer(facts, card), card, source: 'local' };
+  } finally {
+    clearTimeout(timer);
+  }
+}

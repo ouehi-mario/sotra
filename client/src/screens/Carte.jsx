@@ -1,0 +1,272 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import L from 'leaflet';
+import { CircleMarker, MapContainer, Marker, Polyline, Popup, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet';
+import { Icon, LineBadge, LiveDot, REPORT_ICONS, REPORT_TINTS } from '../components/ui.jsx';
+import { api } from '../lib/api.js';
+import { ago, distance, fmtMin, norm } from '../lib/geo.js';
+import { stopIndex, useApp } from '../lib/store.jsx';
+
+const ABIDJAN = [5.335, -4.02];
+
+const svg = (name, color = '#17181A', size = 18) => {
+  const paths = {
+    arrow: 'M12 19V5M5 12l7-7 7 7',
+    people: 'M9 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM3 20a6 6 0 0 1 12 0M17 8a2.5 2.5 0 1 0 0 5M15 20h6a4 4 0 0 0-5-3.9',
+    seat: 'M6 18V9a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v9M4 18h16M9 13l2 2 4-4',
+    jam: 'M5 17h14M7 17V9h10v8M9 9V6h6v3',
+    alert: 'M12 3 2 20h20L12 3zM12 10v4M12 17h.01',
+    water: 'M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z',
+    stopmoved: 'M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11zM12 7v5M9.5 9.5h5',
+    badge: 'M4 6h16v13H4zM4 10h16M9 12.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM13 14h4M13 17h3'
+  };
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`;
+};
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function busIcon(v) {
+  const html = v.estimated
+    ? `<div class="busmk est">${esc(v.lineId)} <span class="n">estimé</span></div>`
+    : `<div class="busmk" style="background:${v.color}"><span class="arrow" style="transform:rotate(${v.heading}deg)">${svg('arrow', v.color, 14)}</span>${esc(v.lineId)}${v.riders > 1 ? ` <span class="n">·${v.riders}</span>` : ''}</div>`;
+  return L.divIcon({ className: '', html, iconAnchor: [18, 14] });
+}
+
+function reportIcon(r) {
+  const ctrl = r.type === 'controleur';
+  const bg = ctrl ? '#1F2A37' : REPORT_TINTS[r.type];
+  const ic = svg(REPORT_ICONS[r.type], ctrl ? '#fff' : '#17181A', 16);
+  const label = ctrl
+    ? `<div class="lb"><b>Contrôleur${r.stopName ? ` · ${esc(r.stopName)}` : ''}</b><br>${esc(ago(r.createdAt))} · confirmé par ${r.confirms}</div>`
+    : '';
+  return L.divIcon({ className: '', html: `<div class="repmk"><div class="ic" style="background:${bg}">${ic}</div>${label}</div>`, iconAnchor: [17, 17] });
+}
+
+const meIcon = L.divIcon({ className: '', html: '<div class="memk"></div>', iconAnchor: [11, 11] });
+
+/** Suit la zone visible de la carte, pour ne dessiner que ce qui est à l'écran. */
+function TrackView({ onChange }) {
+  const map = useMapEvents({ moveend: () => onChange(map), zoomend: () => onChange(map) });
+  useEffect(() => { onChange(map); }, [map]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+function FlyTo({ target }) {
+  const map = useMap();
+  useEffect(() => {
+    if (target) map.flyTo([target.lat, target.lng], target.zoom || Math.max(map.getZoom(), 14), { duration: 0.8 });
+  }, [target, map]);
+  return null;
+}
+
+export default function Carte() {
+  const { network, vehicles, reports, location, favLines, watched, uid } = useApp();
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [filter, setFilter] = useState(params.get('line') || 'all');
+  const [query, setQuery] = useState('');
+  const [selectedBus, setSelectedBus] = useState(null);
+  const [flyTarget, setFlyTarget] = useState(null);
+  const [arrivals, setArrivals] = useState([]);
+  const sheetRef = useRef(null);
+  const [sheetH, setSheetH] = useState(180);
+  const [view, setView] = useState({ zoom: 14, bounds: null });
+  const onView = (map) => setView({ zoom: map.getZoom(), bounds: map.getBounds().pad(0.2) });
+  const inView = (p) => !view.bounds || view.bounds.contains([p.lat, p.lng]);
+
+  // Arrêt de référence : celui demandé, sinon le plus proche de moi
+  const focusStop = useMemo(() => {
+    const asked = params.get('stop');
+    if (asked && network.stopsById.has(asked)) return network.stopsById.get(asked);
+    if (!location) return null;
+    return [...network.stops].sort((a, b) => distance(location, a) - distance(location, b))[0];
+  }, [params, location, network]);
+
+  useEffect(() => {
+    const asked = params.get('stop');
+    if (asked && network.stopsById.has(asked)) {
+      const s = network.stopsById.get(asked);
+      setFlyTarget({ lat: s.lat, lng: s.lng, zoom: 15 });
+    }
+  }, [params, network]);
+
+  useEffect(() => {
+    if (!focusStop) return;
+    let alive = true;
+    const load = () => api.arrivals(focusStop.id).then((a) => alive && setArrivals(a)).catch(() => {});
+    load();
+    const t = setInterval(load, 8000);
+    return () => { alive = false; clearInterval(t); };
+  }, [focusStop]);
+
+  useEffect(() => {
+    if (!sheetRef.current) return;
+    const ro = new ResizeObserver(() => setSheetH(sheetRef.current?.offsetHeight || 180));
+    ro.observe(sheetRef.current);
+    return () => ro.disconnect();
+  }, []);
+
+  const visibleLines = useMemo(() => {
+    if (filter === 'all') return network.lines;
+    if (filter === 'fav') return network.lines.filter((l) => watched.lines.has(l.id) || favLines.includes(l.id));
+    return network.lines.filter((l) => l.id === filter);
+  }, [filter, network, watched, favLines]);
+  const visibleIds = new Set(visibleLines.map((l) => l.id));
+
+  // Toutes les lignes : bus estimés seulement en zoomant (ils sont des centaines), bus en direct toujours
+  const shownBuses = vehicles.filter((v) => visibleIds.has(v.lineId) && inView(v) && (!v.estimated || filter !== 'all' || view.zoom >= 14));
+  // Arrêts : ceux des lignes choisies, ou tous en zoomant assez sur « Toutes les lignes »
+  const shownStops = useMemo(() => {
+    if (filter === 'all') return view.zoom >= 15 ? network.stations.filter(inView) : [];
+    const ids = new Set(visibleLines.flatMap((l) => l.stops));
+    return network.stops.filter((s) => ids.has(s.id) && inView(s));
+  }, [filter, view, visibleLines, network]); // eslint-disable-line react-hooks/exhaustive-deps
+  const top = arrivals.find((a) => visibleIds.has(a.lineId));
+  const others = arrivals.filter((a) => a !== top && visibleIds.has(a.lineId)).slice(0, 3);
+
+  // Contrôleur signalé plus loin sur le trajet du prochain bus
+  const ctrlAhead = useMemo(() => {
+    if (!top || !focusStop) return null;
+    const g = network.geoms.get(`${top.lineId}:${top.dir}`);
+    const after = new Set(g.stopIds.slice(stopIndex(network, g, focusStop.id) + 1).map((id) => network.stopsById.get(id)?.station || id));
+    return reports.find((r) => r.type === 'controleur' && after.has(network.stopsById.get(r.stopId)?.station || r.stopId)) || null;
+  }, [top, focusStop, reports, network]);
+
+  const results = query.trim().length >= 2
+    ? [
+        ...network.lines.filter((l) => norm(`${l.id} ${l.name}`).includes(norm(query))).slice(0, 5).map((l) => ({ kind: 'line', l })),
+        ...network.stations.filter((s) => norm(`${s.name} ${s.commune} ${s.quartier || ''}`).includes(norm(query))).slice(0, 6).map((s) => ({ kind: 'stop', s }))
+      ]
+    : [];
+
+  const pick = (r) => {
+    setQuery('');
+    if (r.kind === 'line') setFilter(r.l.id);
+    else setParams({ stop: r.s.id });
+  };
+
+  const vote = (id, still) => api.vote(id, { userId: uid, still }).catch(() => {});
+  const bus = selectedBus && vehicles.find((v) => v.id === selectedBus);
+  const dirLabel = (lineId, dir) => network.geoms.get(`${lineId}:${dir}`)?.label;
+
+  return (
+    <div className="screen">
+      <div className="mapwrap">
+        <MapContainer center={location ? [location.lat, location.lng] : ABIDJAN} zoom={14} zoomControl={false} attributionControl preferCanvas>
+          <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; les contributeurs d'OpenStreetMap (carte et lignes de bus)" maxZoom={19} />
+          <TrackView onChange={onView} />
+          <FlyTo target={flyTarget} />
+          {visibleLines.flatMap((l) => (filter === 'all' ? l.directions.slice(0, 1) : l.directions).map((d) => (
+            <Polyline key={`${l.id}:${d.dir}`} positions={d.shape} pathOptions={filter === 'all' ? { color: l.color, weight: 3, opacity: 0.45 } : { color: l.color, weight: 5, opacity: 0.8 }} />
+          )))}
+          {shownStops.map((s) => (
+            <CircleMarker key={s.id} center={[s.lat, s.lng]} radius={6} pathOptions={{ color: '#17181A', weight: 3, fillColor: '#fff', fillOpacity: 1 }} eventHandlers={{ click: () => setParams({ stop: s.id }) }}>
+              <Tooltip direction="top" offset={[0, -6]}>{s.name}</Tooltip>
+            </CircleMarker>
+          ))}
+          {shownBuses.map((v) => (
+            <Marker key={v.id} position={[v.lat, v.lng]} icon={busIcon(v)} zIndexOffset={v.estimated ? 0 : 500} eventHandlers={{ click: () => setSelectedBus(v.id) }} />
+          ))}
+          {reports.map((r) => (
+            <Marker key={r.id} position={[r.lat, r.lng]} icon={reportIcon(r)} zIndexOffset={r.type === 'controleur' ? 800 : 300}>
+              <Popup>
+                <div style={{ fontWeight: 700 }}>{r.label}{r.stopName ? ` · ${r.stopName}` : ''}</div>
+                <div style={{ fontSize: 12, margin: '2px 0 8px' }}>{ago(r.createdAt)} · confirmé par {r.confirms}{r.detail ? ` · « ${r.detail} »` : ''}</div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button className="btn sm" style={{ background: '#0F7B53', height: 32 }} onClick={() => vote(r.id, true)}>Toujours là</button>
+                  <button className="btn sm ghost" style={{ height: 32 }} onClick={() => vote(r.id, false)}>Fini</button>
+                </div>
+              </Popup>
+            </Marker>
+          ))}
+          {location && <Marker position={[location.lat, location.lng]} icon={meIcon} zIndexOffset={1000} />}
+        </MapContainer>
+
+        <div className="maptop">
+          <label className="searchbar">
+            <Icon name="search" size={20} color="#5E6166" />
+            <span className="sr">Rechercher</span>
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Une ligne, un arrêt, une commune…" />
+            {query && <button className="iconbtn" style={{ width: 32, height: 32 }} aria-label="Effacer" onClick={() => setQuery('')}><Icon name="close" size={16} /></button>}
+          </label>
+          {results.length > 0 && (
+            <div className="results">
+              {results.map((r) => r.kind === 'line'
+                ? <button key={`l${r.l.id}`} onClick={() => pick(r)}><LineBadge line={r.l} size="sm" /> {r.l.name}</button>
+                : <button key={`s${r.s.id}`} onClick={() => pick(r)}><Icon name="pin" size={18} /> {r.s.name} <span className="small">· {r.s.commune}</span></button>)}
+            </div>
+          )}
+          <div className="chips mapchips">
+            <button className={`chip ${filter === 'all' ? 'on' : ''}`} onClick={() => setFilter('all')}>Toutes les lignes</button>
+            <button className={`chip ${filter === 'fav' ? 'on' : ''}`} onClick={() => setFilter('fav')}>Favoris</button>
+            {/* les lignes suivies, et celle choisie ; les autres se trouvent avec la recherche */}
+            {network.lines.filter((l) => l.id === filter || favLines.includes(l.id) || watched.lines.has(l.id)).map((l) => <button key={l.id} className={`chip ${filter === l.id ? 'on' : ''}`} onClick={() => setFilter(l.id)}>{l.id}</button>)}
+          </div>
+        </div>
+
+        <div className="fabs" style={{ bottom: sheetH + 14 }}>
+          <button className="fab" aria-label="Me localiser" onClick={() => location && setFlyTarget({ lat: location.lat, lng: location.lng, zoom: 15, t: Date.now() })}><Icon name="locate" /></button>
+          <Link to="/signaler" className="fab yellow" aria-label="Signaler"><Icon name="alert" /></Link>
+        </div>
+
+        <section className="sheet" ref={sheetRef}>
+          <div className="grab" />
+          {bus ? (
+            <>
+              <div className="row">
+                <LineBadge id={bus.lineId} size="lg" />
+                <div className="grow">
+                  <div style={{ fontWeight: 600, fontSize: 16 }}>Vers {dirLabel(bus.lineId, bus.dir)}</div>
+                  <div className="small" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <LiveDot live={!bus.estimated} />
+                    {bus.estimated ? 'Position estimée d\'après les horaires' : `En direct · ${bus.riders} passager${bus.riders > 1 ? 's' : ''} partage${bus.riders > 1 ? 'nt' : ''}`}
+                  </div>
+                </div>
+                <button className="iconbtn" aria-label="Fermer" onClick={() => setSelectedBus(null)}><Icon name="close" size={18} /></button>
+              </div>
+              <div className="small" style={{ fontSize: 13 }}>Prochain arrêt : <strong style={{ color: 'var(--ink)' }}>{bus.nextStopName || 'terminus'}</strong>{bus.occupancy && ` · ${bus.occupancy === 'plein' ? 'bus plein' : 'places libres'}`}</div>
+              <div className="row" style={{ gap: 8 }}>
+                <Link to={`/lignes/${bus.lineId}?dir=${bus.dir}`} className="btn ghost grow">Voir les arrêts</Link>
+                <button className="btn grow" onClick={() => navigate(`/trajet?line=${bus.lineId}&dir=${bus.dir}`)}>Je suis dans ce bus</button>
+              </div>
+            </>
+          ) : top && focusStop ? (
+            <>
+              <div className="row">
+                <LineBadge id={top.lineId} size="lg" />
+                <div className="grow">
+                  <div style={{ fontWeight: 600, fontSize: 16 }}>{focusStop.name} → {dirLabel(top.lineId, top.dir)}</div>
+                  <div className="small" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                    <LiveDot live={!top.estimated} />
+                    {top.estimated ? 'Estimé d\'après les horaires' : `En direct · ${top.riders} passager${top.riders > 1 ? 's' : ''} à bord`}
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div className="big" style={{ color: 'var(--accent-text)' }}>{fmtMin(top.etaSec)}</div>
+                  <div className="small">à ton arrêt</div>
+                </div>
+              </div>
+              {ctrlAhead && (
+                <div className="banner ctrl"><Icon name="badge" size={18} /><span className="grow"><strong>Contrôle en cours</strong> à {ctrlAhead.stopName} : prépare ton ticket</span></div>
+              )}
+              {others.length > 0 && (
+                <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+                  {others.map((a) => (
+                    <span key={a.vehicleId} className="row small" style={{ gap: 6 }}><LineBadge id={a.lineId} size="sm" />{fmtMin(a.etaSec)}{a.estimated ? '*' : ''}</span>
+                  ))}
+                  <span className="small">* estimé</span>
+                </div>
+              )}
+              <div className="row" style={{ gap: 8 }}>
+                <Link to={`/lignes/${top.lineId}?dir=${top.dir}&stop=${focusStop.id}`} className="btn ghost grow">Voir les arrêts</Link>
+                <button className="btn grow" onClick={() => navigate(`/trajet?line=${top.lineId}&dir=${top.dir}`)}>Je suis dans ce bus</button>
+              </div>
+            </>
+          ) : (
+            <div className="small" style={{ padding: '6px 0 10px' }}>{focusStop ? `Aucun bus repéré vers ${focusStop.name} pour le moment.` : 'Touche un arrêt sur la carte pour voir les prochains bus.'}</div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

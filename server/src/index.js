@@ -1,0 +1,209 @@
+import 'dotenv/config';
+import http from 'node:http';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import cors from 'cors';
+import compression from 'compression';
+import { Server } from 'socket.io';
+import { answer } from './chat.js';
+import { geom, itineraries, linesById, nearestStops, publicNetwork, stopsById } from './network.js';
+import {
+  arrivals, cleanReports, computeVehicles, createReport, endTrip, lineStatus, publicReports,
+  pauseTrip, REPORT_TYPES, setWatchers, speedFactor, startTrip, updateTripPosition, voteReport
+} from './realtime.js';
+import { addPoints, getUser, publicUser, REWARDS, save } from './store.js';
+
+const PORT = Number(process.env.PORT || 3001);
+const app = express();
+// Derrière un hébergeur (Render, Railway, Cloudflare…), req.ip doit être l'adresse du client et non celle du proxy
+app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1));
+app.use(cors());
+app.use(compression()); // le réseau (tracés de 112 lignes) pèse ~700 Ko, ~150 Ko compressé
+app.use(express.json({ limit: '50kb' }));
+
+const num = (v) => (v === undefined || v === '' ? NaN : Number(v));
+const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
+
+// --- Réseau -----------------------------------------------------------------
+app.get('/api/health', (_req, res) => res.json({ ok: true, chat: Boolean(process.env.OPENROUTER_API_KEY) }));
+app.get('/api/network', (_req, res) => res.json({ ...publicNetwork(), reportTypes: REPORT_TYPES }));
+
+app.get('/api/stops/nearby', (req, res) => {
+  const lat = num(req.query.lat), lng = num(req.query.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return bad(res, 'lat et lng requis');
+  res.json(nearestStops(lat, lng, Math.min(10, Number(req.query.n) || 3)));
+});
+
+app.get('/api/stops/:id/arrivals', (req, res) => {
+  if (!stopsById.has(req.params.id)) return bad(res, 'Arrêt inconnu', 404);
+  res.json(arrivals(req.params.id).slice(0, 10));
+});
+
+app.get('/api/lines/:id/status', (req, res) => {
+  const dir = Number(req.query.dir) === 1 ? 1 : 0;
+  if (!linesById.has(req.params.id)) return bad(res, 'Ligne inconnue', 404);
+  res.json(lineStatus(req.params.id, dir));
+});
+
+app.get('/api/itinerary', (req, res) => {
+  const { from, to } = req.query;
+  if (!stopsById.has(from) || !stopsById.has(to)) return bad(res, 'Arrêts de départ et d\'arrivée requis');
+  const vehicles = computeVehicles();
+  const options = itineraries(from, to, speedFactor).map((o) => {
+    const first = o.legs[0];
+    const nextBus = arrivals(first.from, vehicles).find((a) => a.lineId === first.lineId && a.dir === first.dir) || null;
+    return { ...o, nextBus };
+  });
+  res.json({ from, to, options });
+});
+
+app.get('/api/vehicles', (_req, res) => res.json(computeVehicles()));
+
+const liveOnly = (vs) => vs.filter((v) => !v.estimated);
+/** Bus estimés : [ligne, sens, position en m, vitesse en m/s] + l'heure du calcul. */
+const compactEstimated = (vs) => ({
+  t: Date.now(),
+  list: vs.filter((v) => v.estimated).map((v) => [v.lineId, v.dir, v.progress, Math.round(v.speed * 100) / 100])
+});
+
+// --- Signalements -----------------------------------------------------------
+app.get('/api/reports', (_req, res) => res.json(publicReports()));
+
+app.post('/api/reports', (req, res) => {
+  const b = req.body || {};
+  const out = createReport({ userId: b.userId, type: b.type, lat: num(b.lat), lng: num(b.lng), lineId: b.lineId, dir: b.dir, detail: b.detail });
+  if (out.error) return bad(res, out.error);
+  io.emit('reports', publicReports());
+  res.json(out);
+});
+
+app.post('/api/reports/:id/vote', (req, res) => {
+  const out = voteReport({ userId: req.body?.userId, reportId: req.params.id, still: Boolean(req.body?.still) });
+  if (out.error) return bad(res, out.error);
+  io.emit('reports', publicReports());
+  res.json(out);
+});
+
+// --- Utilisateurs, points, récompenses ---------------------------------------
+app.post('/api/users', (req, res) => {
+  const u = getUser(req.body?.id);
+  if (!u) return bad(res, 'Identifiant invalide');
+  if (typeof req.body.name === 'string' && req.body.name.trim()) u.name = req.body.name.trim().slice(0, 30);
+  if (typeof req.body.commune === 'string' && req.body.commune.trim()) u.commune = req.body.commune.trim().slice(0, 40);
+  save();
+  res.json(publicUser(u));
+});
+
+app.get('/api/users/:id', (req, res) => {
+  const u = getUser(req.params.id, false); // une simple lecture ne crée pas de compte
+  if (!u) return bad(res, 'Utilisateur inconnu', 404);
+  res.json(publicUser(u));
+});
+
+app.put('/api/users/:id/favorites', (req, res) => {
+  const u = getUser(req.params.id);
+  if (!u) return bad(res, 'Identifiant invalide');
+  const list = Array.isArray(req.body?.favorites) ? req.body.favorites : [];
+  u.favorites = list
+    .filter((f) => f && stopsById.has(f.from) && stopsById.has(f.to))
+    .slice(0, 10)
+    .map((f) => ({ id: String(f.id || `${f.from}-${f.to}`).slice(0, 60), label: String(f.label || '').slice(0, 30), from: f.from, to: f.to }));
+  save();
+  res.json(publicUser(u));
+});
+
+app.get('/api/rewards', (_req, res) => res.json(REWARDS));
+
+app.post('/api/rewards/redeem', (req, res) => {
+  const u = getUser(req.body?.userId);
+  const r = REWARDS.find((x) => x.id === req.body?.rewardId);
+  if (!u || !r) return bad(res, 'Demande invalide');
+  if (u.points < r.cost) return bad(res, 'Pas assez de points');
+  addPoints(u, -r.cost);
+  const code = `GB-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+  u.redeemed.push({ rewardId: r.id, code, at: Date.now() });
+  save();
+  // À brancher sur un vrai fournisseur (opérateur mobile, partenaire)
+  res.json({ ok: true, code, user: publicUser(u) });
+});
+
+// --- Chat --------------------------------------------------------------------
+const chatHits = new Map();
+// Vide les adresses inactives depuis plus d'une minute (sinon la liste grossit sans fin)
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, hits] of chatHits) if (!hits.some((t) => now - t < 60_000)) chatHits.delete(ip);
+}, 5 * 60_000).unref();
+app.post('/api/chat', async (req, res) => {
+  const ip = req.ip;
+  const now = Date.now();
+  const hits = (chatHits.get(ip) || []).filter((t) => now - t < 60_000);
+  if (hits.length >= 20) return bad(res, 'Trop de messages, réessaie dans une minute', 429);
+  hits.push(now);
+  chatHits.set(ip, hits);
+  const loc = req.body?.location;
+  const location = loc && Number.isFinite(Number(loc.lat)) ? { lat: Number(loc.lat), lng: Number(loc.lng) } : null;
+  res.json(await answer(req.body?.messages, location));
+});
+
+// --- App web (après « npm run build ») ---------------------------------------
+const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'client', 'dist');
+if (fs.existsSync(dist)) {
+  app.use(express.static(dist));
+  app.get(/^(?!\/(api|socket\.io)).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
+}
+
+// --- Temps réel ----------------------------------------------------------------
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: '*' } });
+
+io.on('connection', (socket) => {
+  setWatchers(io.engine.clientsCount);
+  const vs = computeVehicles();
+  socket.emit('vehicles', liveOnly(vs));
+  socket.emit('estimated', compactEstimated(vs));
+  socket.emit('reports', publicReports());
+
+  socket.on('trip:start', (data, ack) => {
+    const out = startTrip(socket.id, data || {});
+    if (typeof ack === 'function') ack(out);
+  });
+
+  socket.on('trip:pos', (data, ack) => {
+    const out = updateTripPosition(socket.id, { lat: Number(data?.lat), lng: Number(data?.lng) });
+    if (typeof ack === 'function') ack(out);
+  });
+
+  socket.on('trip:end', (_data, ack) => {
+    const out = endTrip(socket.id);
+    if (typeof ack === 'function') ack(out || { durationSec: 0, earned: 0 });
+  });
+
+  socket.on('disconnect', () => {
+    pauseTrip(socket.id);
+    setWatchers(io.engine.clientsCount);
+  });
+});
+
+// Bus en direct toutes les 2 s ; bus estimés (des centaines) en format compact toutes les 15 s :
+// l'app les fait avancer elle-même entre deux envois, pour économiser les données mobiles.
+let tick = 0;
+setInterval(() => {
+  const vs = computeVehicles();
+  io.emit('vehicles', liveOnly(vs));
+  if (tick++ % 8 === 0) io.emit('estimated', compactEstimated(vs));
+}, 2000);
+setInterval(() => {
+  const before = publicReports().length;
+  cleanReports();
+  if (publicReports().length !== before) io.emit('reports', publicReports());
+}, 30_000);
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`GbêBus serveur prêt sur http://localhost:${PORT}`);
+  console.log(process.env.OPENROUTER_API_KEY ? 'Chat : OpenRouter activé' : 'Chat : pas de clé OpenRouter, réponses simples sans IA');
+});
+
+export { geom };
