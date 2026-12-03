@@ -62,6 +62,15 @@ export function getUser(id, create = true) {
   return db.users[id] || null;
 }
 
+export const allUsers = () => Object.values(db.users);
+
+/** Compteurs d'un jour pour les indicateurs du propriétaire. */
+export function statsDay(key) {
+  db.stats ??= { days: {} };
+  return (db.stats.days[key] ??= {});
+}
+export const statsDays = () => db.stats?.days || {};
+
 export function addPoints(user, n) {
   if (!user) return;
   user.points = Math.max(0, Math.round(user.points + n));

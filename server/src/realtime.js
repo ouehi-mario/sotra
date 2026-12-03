@@ -3,6 +3,7 @@ import { distance, pointAt, project } from './geo.js';
 import {
   allGeometries, geom, indexInGeom, inService, linesById, nearestStops, nextServiceStart, speedMs, stopsById, travelSec
 } from './network.js';
+import { track, trackLine } from './stats.js';
 import { addPoints, getUser, reports as storedReports, save, setReports } from './store.js';
 
 // ---------------------------------------------------------------------------
@@ -123,9 +124,16 @@ function finishTrip(r) {
   if (user && durationSec >= 120) {
     user.trips += 1;
     addPoints(user, POINTS_TRIP);
+    track('trips', r.userId);
+    trackLine(r.lineId, r.userId);
     earned = POINTS_TRIP;
   }
   return { durationSec, earned };
+}
+
+/** Passagers qui partagent leur position en ce moment. */
+export function liveRiders() {
+  return [...riders.values()].map((r) => ({ userId: r.userId, lineId: r.lineId }));
 }
 
 export function riderCount() {
@@ -211,6 +219,7 @@ export function createReport({ userId, type, lat, lng, lineId, dir, detail }) {
   lastReportAt.set(user.id, now);
   user.reports += 1;
   addPoints(user, POINTS_REPORT);
+  track('reports', user.id);
   return { ok: true, report: publicReport(report), earned: POINTS_REPORT };
 }
 
@@ -241,6 +250,7 @@ export function voteReport({ userId, reportId, still }) {
     }
   }
   addPoints(user, 1);
+  track('votes', user.id);
   setReports(list);
   return { ok: true, report: publicReport(r) };
 }

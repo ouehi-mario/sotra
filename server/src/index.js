@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -10,12 +11,14 @@ import { Server } from 'socket.io';
 import { answer } from './chat.js';
 import { geom, itineraries, linesById, nearestStops, publicNetwork, stopsById } from './network.js';
 import {
-  arrivals, cleanReports, computeVehicles, createReport, endTrip, lineStatus, publicReports,
+  arrivals, cleanReports, computeVehicles, createReport, endTrip, lineStatus, liveRiders, publicReports,
   pauseTrip, REPORT_TYPES, setWatchers, speedFactor, startTrip, updateTripPosition, voteReport
 } from './realtime.js';
 import { addPoints, getUser, publicUser, REWARDS, save } from './store.js';
+import { isBot, summary, trackChat, trackPeak, trackVisit } from './stats.js';
 
 const PORT = Number(process.env.PORT || 3001);
+const STARTED_AT = Date.now();
 const app = express();
 // Derrière un hébergeur (Render, Railway, Cloudflare…), req.ip doit être l'adresse du client et non celle du proxy
 app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1));
@@ -151,7 +154,36 @@ app.post('/api/chat', async (req, res) => {
     accuracy: Number.isFinite(Number(loc.accuracy)) ? Math.round(Number(loc.accuracy)) : null,
     demoName: typeof loc.demoName === 'string' ? loc.demoName.slice(0, 60) : null
   } : null;
-  res.json(await answer(req.body?.messages, location));
+  const t0 = Date.now();
+  const out = await answer(req.body?.messages, location);
+  const msgs = Array.isArray(req.body?.messages) ? req.body.messages : [];
+  const question = [...msgs].reverse().find((m) => m?.role === 'user')?.content;
+  trackChat({ userId: req.body?.userId, question, source: out.source, ms: Date.now() - t0 });
+  res.json(out);
+});
+
+// --- Propriétaire : indicateurs (code secret ADMIN_CODE, jamais demandé aux passagers) ---------
+const adminFails = new Map(); // ip -> [heures des essais ratés]
+const digest = (s) => crypto.createHash('sha256').update(String(s)).digest();
+app.get('/api/admin/stats', (req, res) => {
+  const code = process.env.ADMIN_CODE;
+  if (!code) return bad(res, 'Page propriétaire désactivée : ajoute ADMIN_CODE dans la configuration du serveur.', 503);
+  const now = Date.now();
+  const fails = (adminFails.get(req.ip) || []).filter((t) => now - t < 15 * 60_000);
+  if (fails.length >= 10) return bad(res, 'Trop d\'essais, réessaie dans 15 minutes', 429);
+  if (!crypto.timingSafeEqual(digest(req.get('x-admin-code') || ''), digest(code))) {
+    adminFails.set(req.ip, [...fails, now]);
+    return bad(res, 'Code incorrect', 401);
+  }
+  adminFails.delete(req.ip);
+  res.set('Cache-Control', 'no-store');
+  res.json(summary({
+    sockets: [...socketUsers.values()],
+    riders: liveRiders(),
+    reports: publicReports(),
+    startedAt: STARTED_AT,
+    chatEnabled: Boolean(process.env.OPENROUTER_API_KEY)
+  }));
 });
 
 // --- App web (après « npm run build ») ---------------------------------------
@@ -165,8 +197,14 @@ if (fs.existsSync(dist)) {
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
 
+// identifiant anonyme de l'app de chaque connexion (pour compter les personnes connectées)
+const socketUsers = new Map();
 io.on('connection', (socket) => {
   setWatchers(io.engine.clientsCount);
+  const uid = typeof socket.handshake.auth?.uid === 'string' ? socket.handshake.auth.uid.slice(0, 64) : null;
+  socketUsers.set(socket.id, uid);
+  trackVisit(uid);
+  trackPeak([...socketUsers.values()].filter((u) => !isBot(u)).length);
   const vs = computeVehicles();
   socket.emit('vehicles', liveOnly(vs));
   socket.emit('estimated', compactEstimated(vs));
@@ -188,6 +226,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
+    socketUsers.delete(socket.id);
     pauseTrip(socket.id);
     setWatchers(io.engine.clientsCount);
   });

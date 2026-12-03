@@ -4,7 +4,7 @@
 // simple est construite à partir des mêmes faits : le chat marche toujours.
 import {
   directionLabel, findCommunesInText, findLinesInText, findStopsInText, placeItineraries,
-  linesAtStop, linesById, linesInCommune, nearestStops, prepare, stationsInPlace, stopsById
+  linesAtStop, linesById, linesInCommune, nearestStops, norm, prepare, stationOf, stationsInPlace, stopsById
 } from './network.js';
 import { distance } from './geo.js';
 import { arrivals, computeVehicles, lineStatus, publicReports, speedFactor } from './realtime.js';
@@ -15,6 +15,11 @@ const MODELS = (process.env.OPENROUTER_MODEL || DEFAULT_MODELS).split(',').map((
 
 const mins = (sec) => Math.max(1, Math.round(sec / 60));
 const stopName = (id) => stopsById.get(id)?.name || id;
+/** Nom de l'arrêt avec sa commune : le modèle ne doit pas deviner où il se trouve. */
+const stopWhere = (id) => {
+  const s = stopsById.get(id);
+  return s ? `${s.name}${s.commune ? ` (${s.commune})` : ''}` : id;
+};
 const price = (fare) => (fare ? `${fare} F` : 'tarif non renseigné');
 
 /** D'où vient la position de l'utilisateur, en clair (démo ou GPS, et sa précision). */
@@ -47,22 +52,35 @@ export function buildFacts(text, location) {
 
   // « Arrêt du 770 le plus proche » : l'arrêt de cette ligne le plus proche de l'utilisateur
   if (askNear && lines.length && !stops.some((s) => !s.place)) {
-    if (!location || !Number.isFinite(location.lat)) {
+    // « l'arrêt du 12 le plus près à Adjamé » : on cherche dans ce lieu
+    const placeRef = /de moi/.test(t) ? null : stops.find((s) => s.place);
+    const hasLoc = location && Number.isFinite(location.lat);
+    if (!hasLoc && !placeRef) {
       facts.push("La position de l'utilisateur n'est pas connue : il doit autoriser la localisation (ou choisir une position de démo dans son profil).");
       return { facts, card: null };
     }
+    const inPlace = placeRef ? new Set(stationsInPlace(placeRef.place).map((s) => stationOf(s.id))) : null;
+    const ref = hasLoc ? location : placeRef;
     const found = lines.slice(0, 2).map((line) => {
-      const best = line.stops
-        .map((id) => stopsById.get(id))
-        .map((s) => ({ s, d: distance(location, s) }))
+      const all = line.stops.map((id) => stopsById.get(id));
+      const local = inPlace ? all.filter((s) => inPlace.has(stationOf(s.id))) : [];
+      const best = (local.length ? local : all)
+        .map((s) => ({ s, d: distance(ref, s) }))
         .sort((a, b) => a.d - b.d)[0];
       const arr = arrivals(best.s.id, vehicles).filter((a) => a.lineId === line.id).slice(0, 3);
-      return { line, stop: { ...best.s, distance: Math.round(best.d), lines: [line.id], arrivals: arr } };
+      return { line, inPlace: local.length > 0, stop: { ...best.s, distance: hasLoc ? Math.round(best.d) : null, lines: [line.id], arrivals: arr } };
     });
-    const pos = positionNote(location);
+    const pos = hasLoc ? positionNote(location) : { label: null, warn: false, fact: null };
     card = { type: 'nearby', stops: found.map((f) => f.stop), from: pos.label, warn: pos.warn };
     if (pos.fact) facts.push(pos.fact);
-    for (const { line, stop } of found) {
+    for (const { line, stop, inPlace: here } of found) {
+      if (placeRef) {
+        const next = stop.arrivals.map((a) => `vers ${directionLabel(a.lineId, a.dir)} dans ${mins(a.etaSec)} min (${a.estimated ? 'estimé' : 'en direct'})`).join(', ');
+        facts.push(here
+          ? `À ${placeRef.place}, l'arrêt de la ligne ${line.id} (${line.name}) ${hasLoc ? `le plus proche de l'utilisateur est ${stop.name}, à ${stop.distance} m` : `conseillé est ${stop.name}`}. Prochains ${line.id} à cet arrêt : ${next || 'aucun repéré'}.${/(^| )(marche|ecole|universite|hopital|clinique|banque|supermarche|eglise)( |$)/.test(t) ? ' (Les lieux précis comme un marché ou une école ne sont pas dans les données : seulement les arrêts et les communes. Dis-le.)' : ''}`
+          : `La ligne ${line.id} ne passe pas à ${placeRef.place}. Son arrêt le plus proche de ${placeRef.place} est ${stop.name} (${stop.commune || ''}).`);
+        continue;
+      }
       const next = stop.arrivals.map((a) => `vers ${directionLabel(a.lineId, a.dir)} dans ${mins(a.etaSec)} min (${a.estimated ? 'estimé' : 'en direct'})`).join(', ');
       facts.push(`L'arrêt de la ligne ${line.id} (${line.name}) le plus proche de l'utilisateur est ${stop.name}, à ${stop.distance} m (environ ${Math.max(1, Math.round(stop.distance / 80))} min à pied). Prochains ${line.id} à cet arrêt : ${next || 'aucun repéré'}.`);
     }
@@ -142,7 +160,13 @@ export function buildFacts(text, location) {
   }
 
   if (stops.length >= 2) {
-    const from = stops[0], to = stops[stops.length - 1];
+    let from = stops[0], to = stops[stops.length - 1];
+    // « aller à Yopougon depuis Cocody » : le lieu cité après « depuis » est le départ
+    const dep = t.search(/ (depuis|a partir de|en partant de|en quittant) /);
+    if (dep >= 0) {
+      const at = (s) => t.indexOf(norm(s.place || s.name));
+      if (at(from) >= 0 && at(from) < dep && at(to) > dep) [from, to] = [to, from];
+    }
     const opts = placeItineraries(from, to, speedFactor);
     if (opts.length) {
       const enriched = opts.map((o) => {
@@ -152,12 +176,13 @@ export function buildFacts(text, location) {
       });
       card = { type: 'itinerary', from: enriched[0].legs[0].from, to: enriched[0].legs[enriched[0].legs.length - 1].to, options: enriched };
       enriched.forEach((o, i) => {
-        const legs = o.legs.map((l) => `ligne ${l.lineId} direction ${l.direction}, de ${stopName(l.from)} à ${stopName(l.to)} (${l.stops} arrêts)`).join(', puis correspondance, ');
+        const legs = o.legs.map((l) => `${l.walkM ? `marcher ${l.walkM} m jusqu'à ${stopWhere(l.from)}, puis ` : ''}ligne ${l.lineId} direction ${l.direction}, de ${stopWhere(l.from)} à ${stopWhere(l.to)} (${l.stops} arrêts)`).join(', puis correspondance, ')
+          + (o.walkEndM ? `, puis marcher ${o.walkEndM} m jusqu'à l'arrivée` : '');
         const nb = o.nextBus ? `prochain bus à ${stopName(o.legs[0].from)} dans ${mins(o.nextBus.etaSec)} min (${o.nextBus.estimated ? 'estimé d\'après les horaires' : `en direct, vu par ${o.nextBus.riders} passager(s)`}${o.nextBus.occupancy === 'plein' ? ', signalé plein' : o.nextBus.occupancy === 'libre' ? ', places libres signalées' : ''})` : 'pas de bus repéré pour le moment';
         facts.push(`Option ${i + 1} : ${legs}. Trajet environ ${mins(o.rideSec)} min, ${price(o.fare)}. ${nb}.`);
       });
     } else {
-      facts.push(`Aucun trajet trouvé de ${from.place || from.name} à ${to.place || to.name}, même avec une correspondance.`);
+      facts.push(`Aucun trajet trouvé de ${from.place || from.name} à ${to.place || to.name}, même avec deux correspondances.`);
     }
   } else if (lines.length) {
     const line = lines[0];
@@ -207,10 +232,10 @@ function networkSummary() {
 function fallbackAnswer(facts, card) {
   if (card?.type === 'itinerary') {
     const o = card.options[0];
-    const legs = o.legs.map((l, i) => `${i ? 'Ensuite, prends' : 'Prends'} le ${l.lineId} à ${stopName(l.from)} (direction ${l.direction}) et descends à ${stopName(l.to)}.`).join(' ');
+    const legs = o.legs.map((l, i) => `${l.walkM ? `${i ? 'Ensuite, marche' : 'Marche'} ${l.walkM} m jusqu'à ${stopName(l.from)}. ` : ''}${i && !l.walkM ? 'Ensuite, prends' : 'Prends'} le ${l.lineId} à ${stopName(l.from)} (direction ${l.direction}) et descends à ${stopName(l.to)}.`).join(' ');
     const nb = o.nextBus;
     const when = nb ? ` Le prochain passe dans ${mins(nb.etaSec)} min${nb.estimated ? ' (estimé)' : ' (en direct)'}.` : '';
-    return `${legs}${when} Trajet d'environ ${mins(o.rideSec)} min${o.fare ? ` pour ${o.fare} F` : ''}.`;
+    return `${legs}${o.walkEndM ? ` Puis marche ${o.walkEndM} m.` : ''}${when} Trajet d'environ ${mins(o.rideSec)} min${o.fare ? ` pour ${o.fare} F` : ''}.`;
   }
   if (!facts.length) {
     return "Je peux t'aider à trouver ton bus. Dis-moi par exemple : « Quel bus pour aller de Siporex au Plateau ? », « Le 81 est où ? » ou « Quelles lignes passent à Cocody ? ».";
@@ -235,6 +260,7 @@ export async function answer(messages, location) {
 
   const system = [
     "Tu es GbêBus, l'assistant des bus d'Abidjan. Tu réponds en français simple et chaleureux, tu comprends le nouchi.",
+    "Quand les faits donnent des options d'itinéraire, donne tout de suite la meilleure (ligne, arrêt où monter, arrêt où descendre, prochain bus) au lieu de demander des précisions ; tu peux ensuite proposer de préciser l'arrêt de départ.",
     'Réponds en 3 phrases maximum. Utilise UNIQUEMENT les faits ci-dessous et le réseau ci-dessous. Si une information manque, dis-le et propose une question.',
     "N'invente jamais un numéro de ligne, un arrêt, un horaire ou un prix.",
     'Écris du texte simple : pas de titres, pas de listes, pas de tableaux. Tu peux seulement mettre en **gras** un numéro de ligne ou un arrêt.',

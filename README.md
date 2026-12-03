@@ -100,6 +100,16 @@ corrections à faire directement dans OpenStreetMap, et tout le monde en profite
 - **Gbakas et woro-woros** : non inclus. Les données existantes (enquête 2023) sont sous licence
   non commerciale (CC BY-NC) : il faut l'accord de leurs auteurs avant de les ajouter.
 
+## Espace propriétaire (indicateurs)
+
+Page cachée : **/admin** (par exemple http://localhost:5173/admin). Elle n'apparaît nulle part dans l'app et demande le code `ADMIN_CODE` défini dans `server/.env` (sur Render : variable d'environnement `ADMIN_CODE`). Sans code, la page est désactivée. Les passagers utilisent l'app exactement comme avant.
+
+On y voit : personnes connectées, passagers qui partagent leur bus, signalements actifs, visiteurs et nouveaux inscrits du jour, questions au chat, trajets, historique sur 14 jours, lignes les plus suivies, dernières questions (anonymes). Le simulateur et les agents IA sont comptés à part, comme « robots ».
+
+## Agents IA (passagers simulés)
+
+`npm run agents` (le serveur doit tourner) lance des passagers virtuels décrits dans `server/agents/personas.json` : ils posent des questions au chat dans leur style, prennent le bus, signalent et votent. À la fin, ils notent les réponses du chat ; le rapport est écrit dans `server/data/agents/`. Options : `npm run agents -- --agents 4 --minutes 10 --questions 12 --no-ia`.
+
 ## Organisation du code
 
 ```

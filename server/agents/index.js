@@ -215,7 +215,7 @@ class Agent {
     let prog = g.stopProgress[i];
     const start = prog;
     const end = g.stopProgress[j];
-    const s = io(URL, { transports: ['websocket'], reconnection: false });
+    const s = io(URL, { transports: ['websocket'], reconnection: false, auth: { uid: this.id } });
     try {
       await new Promise((ok, ko) => {
         s.once('connect', ok);

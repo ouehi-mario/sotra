@@ -19,8 +19,8 @@ function startBus(i) {
   const passengers = 1 + (i % 3);
   const sockets = [];
   for (let p = 0; p < passengers; p++) {
-    const s = io(URL, { transports: ['websocket'] });
     const userId = `sim-${i}-${p}-passager`;
+    const s = io(URL, { transports: ['websocket'], auth: { uid: userId } });
     s.on('connect', () => s.emit('trip:start', { userId, lineId: line.id, dir }));
     sockets.push(s);
   }

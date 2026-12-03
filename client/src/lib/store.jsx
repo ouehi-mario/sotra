@@ -108,7 +108,7 @@ export function AppProvider({ children }) {
 
   // --- Temps réel -----------------------------------------------------------------
   useEffect(() => {
-    const s = io({ transports: ['websocket', 'polling'] });
+    const s = io({ transports: ['websocket', 'polling'], auth: { uid } }); // identifiant anonyme : compte les personnes connectées
     socketRef.current = s;
     s.on('connect', () => {
       setConnected(true);

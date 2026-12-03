@@ -41,7 +41,7 @@ export default function Itineraire() {
           </div>
 
           {error && <div className="banner warn">{error}</div>}
-          {result && result.options.length === 0 && <div className="card empty">Aucun trajet trouvé entre ces deux arrêts, même avec une correspondance.</div>}
+          {result && result.options.length === 0 && <div className="card empty">Aucun trajet trouvé entre ces deux arrêts, même avec des correspondances.</div>}
 
           {result?.options.map((o, i) => {
             const nb = o.nextBus;
@@ -65,9 +65,11 @@ export default function Itineraire() {
                 {o.legs.map((l, k) => (
                   <div key={k} className="small" style={{ fontSize: 13 }}>
                     {k > 0 && <strong>Correspondance à {name(l.from)} · </strong>}
+                    {l.walkM ? `À pied ${l.walkM} m jusqu'à l'arrêt · ` : ''}
                     Ligne {l.lineId} vers {l.direction} : de <strong style={{ color: 'var(--ink)' }}>{name(l.from)}</strong> à <strong style={{ color: 'var(--ink)' }}>{name(l.to)}</strong> ({l.stops} arrêts)
                   </div>
                 ))}
+                {o.walkEndM && <div className="small" style={{ fontSize: 13 }}>Puis {o.walkEndM} m à pied jusqu'à l'arrivée</div>}
                 <div className="row" style={{ padding: 10, borderRadius: 12, background: 'var(--accent-soft)' }}>
                   <LiveDot live={nb && !nb.estimated} />
                   <span className="grow" style={{ fontSize: 14 }}>

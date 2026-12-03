@@ -104,6 +104,31 @@ for (const s of STOPS) {
     places.get(k).stops.push(s);
   }
 }
+// Quartiers connus de tous mais absents du découpage officiel (Riviera, Vridi, Niangon…) :
+// un mot qui revient dans les noms d'arrêts ou de quartiers d'une même zone (moins de 3 km)
+// devient un lieu. Les mots courants (pharmacie, carrefour…) sont éparpillés partout et écartés.
+{
+  const GENERIC = new Set('arret station terminus carrefour pharmacie marche mosquee eglise ecole college lycee mairie ancien grand petit nord ouest centre route village cite residence boulevard avenue entree sortie camp agence total shell texaco petro ivoire abidjan saint sainte notre dame hotel hopital clinique banque supermarche maquis pont gare rond point'.split(' '));
+  const words = new Map(); // mot -> arrêts
+  for (const s of STOPS) {
+    for (const w of new Set(norm(`${s.name} ${s.quartier || ''}`).split(' '))) {
+      if (w.length < 5 || /\d/.test(w) || GENERIC.has(w) || places.has(w)) continue;
+      if (!words.has(w)) words.set(w, []);
+      words.get(w).push(s);
+    }
+  }
+  for (const [w, stops] of words) {
+    if (new Set(stops.map((s) => s.station || s.id)).size < 2) continue;
+    // centre = point médian ; on garde le mot si au moins 80 % des arrêts sont à moins de 3,5 km
+    const mid = (k) => stops.map((s) => s[k]).sort((x, y) => x - y)[Math.floor(stops.length / 2)];
+    const c = { lat: mid('lat'), lng: mid('lng') };
+    const close = stops.filter((s) => distance(c, s) <= 3500);
+    if (close.length < stops.length * 0.8 || new Set(close.map((s) => s.station || s.id)).size < 2) continue;
+    // nom affiché : tel qu'il est écrit dans un nom d'arrêt (« Vridi », « Niangon »)
+    const shown = stops.map((s) => `${s.name} ${s.quartier || ''}`.split(/[\s'’-]+/).find((x) => norm(x) === w)).find(Boolean) || w;
+    places.set(w, { name: shown, kind: 'zone', stops: close });
+  }
+}
 /** Arrêt principal d'un lieu : celui où passent le plus de lignes (une gare, un grand carrefour…). */
 function hubOf(place) {
   return [...place.stops].sort((a, b) => linesAtStop(b.id).length - linesAtStop(a.id).length || /gare|terminus/i.test(b.name) - /gare|terminus/i.test(a.name))[0];
@@ -126,7 +151,9 @@ export function placeItineraries(from, to, factor = () => 1) {
   const tos = to.place ? stationsInPlace(to.place) : [to];
   if (froms.length * tos.length > 400) return itineraries(from.id, to.id, factor); // deux grandes communes : arrêts principaux
   const all = [];
-  for (const a of froms) for (const b of tos) all.push(...itineraries(a.id, b.id, factor));
+  for (const a of froms) for (const b of tos) all.push(...itineraries(a.id, b.id, factor, false));
+  // rien sur place : recherche avec marche et deux correspondances, entre les arrêts principaux
+  if (!all.length) all.push(...itineraries(from.id, to.id, factor));
   all.sort((x, y) => x.legs.length - y.legs.length || x.rideSec - y.rideSec);
   const seen = new Set();
   return all.filter((o) => {
@@ -226,27 +253,32 @@ export function findStopsInText(text) {
 const CHAT_WORDS = new Set(('proche proches arret arrets ligne lignes aller allez quand combien depuis passe passent bonjour bonsoir merci ' +
   'maintenant quelle quelles quels prochain prochains prochaine temps minute minutes controleur controleurs controle plein bouchon ' +
   'trajet itineraire direction toujours encore partir arrive arriver descendre monter attendre attend comment pourquoi ' +
-  'combien autour cote moins plusieurs entre apres avant matin soir demain').split(' '));
+  'combien autour cote moins plusieurs entre apres avant matin soir demain faire maman grand marche place route ecole').split(' '));
 
 const vocab = new Map(); // mot des noms d'arrêts, communes et quartiers -> nombre d'apparitions
 for (const s of STOPS) for (const w of norm(`${s.name} ${s.commune} ${s.quartier || ''}`).split(' ')) if (w.length >= 5) vocab.set(w, (vocab.get(w) || 0) + 1);
 
 function editDistance(a, b, max) {
   if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev2 = null;
   let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
     const cur = [i];
     let best = i;
     for (let j = 1; j <= b.length; j++) {
       cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      // deux lettres inversées (« admje » pour « adjme ») comptent pour une seule faute
+      if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], prev2[j - 2] + 1);
       best = Math.min(best, cur[j]);
     }
     if (best > max) return max + 1;
+    prev2 = prev;
     prev = cur;
   }
   return prev[b.length];
 }
 
+const communeWords = [...new Set(STOPS.flatMap((x) => norm(x.commune || '').split(' ')).filter((x) => x.length >= 5))];
 function fixWord(w) {
   if (w.length < 5 || vocab.has(w) || CHAT_WORDS.has(w) || /\d/.test(w)) return w;
   const max = w.length >= 8 ? 2 : 1;
@@ -255,7 +287,13 @@ function fixWord(w) {
     const d = editDistance(w, v, max);
     if (d < bestD || (d === bestD && best && n > vocab.get(best))) { best = v; bestD = d; }
   }
-  return bestD <= max ? best : w;
+  if (bestD <= max) return best;
+  // les noms de communes, très connus, sont souvent mal tapés (« admje », « yopougn ») : 2 fautes permises
+  for (const c of communeWords) if (editDistance(w, c, 2) <= 2) return c;
+  // ou les mêmes consonnes dans le désordre (« admje » → adjame)
+  const skel = (x) => x.replace(/[aeiouy]/g, '').split('').sort().join('');
+  for (const c of communeWords) if (c[0] === w[0] && skel(c) === skel(w) && Math.abs(c.length - w.length) <= 2) return c;
+  return w;
 }
 
 let lastPrepared = ['', ''];
@@ -308,12 +346,88 @@ function leg(g, i, j, factor) {
   return { lineId: line.id, dir: g.dir, direction: directionLabel(line.id, g.dir), from: g.stopIds[i], to: g.stopIds[j], stops: j - i, rideSec: sec };
 }
 
+// Stations proches à pied (correspondance en marchant)
+const WALK_MS = 1.2; // m/s, environ 4 km/h
+const WALK_MAX_M = 400;
+const TRANSFER_SEC = 5 * 60;
+const nearStations = new Map(); // station -> [{ st, m }]
+{
+  const pos = [];
+  const seenSt = new Set();
+  for (const s of STOPS) if (!seenSt.has(stationOf(s.id))) seenSt.add(stationOf(s.id)) && pos.push({ st: stationOf(s.id), lat: s.lat, lng: s.lng });
+  pos.sort((a, b) => a.lat - b.lat);
+  for (let a = 0; a < pos.length; a++) {
+    for (let b = a + 1; b < pos.length && pos[b].lat - pos[a].lat < 0.004; b++) {
+      const m = distance(pos[a], pos[b]);
+      if (m > WALK_MAX_M) continue;
+      for (const [x, y] of [[pos[a], pos[b]], [pos[b], pos[a]]]) {
+        if (!nearStations.has(x.st)) nearStations.set(x.st, []);
+        nearStations.get(x.st).push({ st: y.st, m: Math.round(m) });
+      }
+    }
+  }
+}
+
+/**
+ * Recherche par tours (un tour = un bus de plus), avec marche entre arrêts proches.
+ * Renvoie le meilleur trajet trouvé à chaque nombre de bus (au plus 3 bus).
+ */
+function roundSearch(fromSt, toSt, factor, maxLegs = 3) {
+  const best = new Map([[fromSt, 0]]);
+  let marked = new Map([[fromSt, { t: 0, legs: [], walkM: 0 }]]);
+  const walk = (labels) => {
+    for (const [st, lab] of [...labels]) {
+      if (lab.walkM) continue; // pas deux marches de suite
+      for (const nb of nearStations.get(st) || []) {
+        const t = lab.t + nb.m / WALK_MS + 60; // une marche coûte un peu plus que le temps de marche
+        if (t < (best.get(nb.st) ?? Infinity)) {
+          best.set(nb.st, t);
+          labels.set(nb.st, { t, legs: lab.legs, walkM: nb.m });
+        }
+      }
+    }
+  };
+  walk(marked);
+  const results = [];
+  for (let r = 0; r < maxLegs && marked.size; r++) {
+    const next = new Map();
+    for (const [st, lab] of marked) {
+      const t0 = lab.t + (lab.legs.length ? TRANSFER_SEC : 0);
+      for (const { g, i } of stationIndex.get(st) || []) {
+        if (lab.legs.some((l) => l.lineId === g.lineId)) continue;
+        const f = factor(g.lineId);
+        for (let k = i + 1; k < g.stopIds.length; k++) {
+          const st2 = stationOf(g.stopIds[k]);
+          const t = t0 + travelSec(g, g.stopProgress[i], g.stopProgress[k], f);
+          if (t >= (best.get(st2) ?? Infinity)) continue;
+          best.set(st2, t);
+          const l = leg(g, i, k, factor);
+          if (lab.walkM) l.walkM = lab.walkM; // marche avant de prendre ce bus
+          next.set(st2, { t, legs: [...lab.legs, l], walkM: 0 });
+        }
+      }
+    }
+    walk(next);
+    const end = next.get(toSt);
+    if (end) {
+      results.push({
+        legs: end.legs,
+        rideSec: Math.round(end.t),
+        fare: sumFares(...end.legs.map((l) => linesById.get(l.lineId).fare)),
+        ...(end.walkM ? { walkEndM: end.walkM } : {})
+      });
+    }
+    marked = next;
+  }
+  return results;
+}
+
 /**
  * Itinéraires de from à to : directs, puis avec une correspondance.
  * from et to sont des arrêts ; tous les arrêts de la même station comptent.
  * factor(lineId) permet de ralentir une ligne (bouchons signalés).
  */
-export function itineraries(fromId, toId, factor = () => 1) {
+export function itineraries(fromId, toId, factor = () => 1, deep = true) {
   const fromSt = stationOf(fromId), toSt = stationOf(toId);
   if (fromSt === toSt) return [];
   const options = [];
@@ -344,6 +458,9 @@ export function itineraries(fromId, toId, factor = () => 1) {
       }
     }
   }
+  // Rien de direct ni avec une correspondance sur place : on autorise quelques minutes de
+  // marche entre arrêts proches et jusqu'à deux correspondances.
+  if (options.length === 0 && deep) options.push(...roundSearch(fromSt, toSt, factor));
   options.sort((a, b) => a.rideSec - b.rideSec);
   // une seule option par suite de lignes (la plus rapide)
   const seen = new Set();

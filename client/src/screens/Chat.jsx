@@ -147,8 +147,9 @@ function ChatCard({ card }) {
         </div>
         <div className="small" style={{ fontSize: 13 }}>
           {best.legs.map((l, i) => (
-            <span key={i}>{i > 0 && ' · correspondance · '}Ligne {l.lineId} : {name(l.from)} → {name(l.to)} ({l.stops} arrêts)</span>
+            <span key={i}>{i > 0 && ' · correspondance · '}{l.walkM ? `${l.walkM} m à pied · ` : ''}Ligne {l.lineId} : {name(l.from)} → {name(l.to)} ({l.stops} arrêts)</span>
           ))}
+          {best.walkEndM ? ` · puis ${best.walkEndM} m à pied` : ''}
           <br />Environ {fmtMin(best.rideSec)} de trajet · {fmtFare(best.fare)}
           {nb?.occupancy && <> · {nb.occupancy === 'plein' ? 'bus signalé plein' : 'places libres signalées'}</>}
         </div>
