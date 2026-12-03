@@ -3,3 +3,4 @@ client/dist/
 server/data/db.json
 server/.env
 server/data/osm/
+server/data/agents/

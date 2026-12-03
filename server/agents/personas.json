@@ -1,0 +1,61 @@
+{
+  "_aide": "Profils des passagers simulés (npm run agents). routine : lieux visités à tour de rôle (communes ou quartiers du réseau). chatty : chance de poser une question au chat à chaque arrêt (0 à 1). reports.chance : chance de faire un signalement pendant un trajet. honesty : part de signalements vrais (les faux servent à tester le système de confiance). votes : chance de confirmer ou démentir un signalement proche.",
+  "personas": [
+    {
+      "id": "awa", "name": "Awa", "age": 21,
+      "job": "étudiante à l'université Félix Houphouët-Boigny de Cocody",
+      "style": "nouchi, abréviations (slt, stp, pr, c), pas d'accents, phrases courtes",
+      "routine": ["Yopougon", "Cocody", "Adjamé"],
+      "chatty": 0.8, "reports": { "chance": 0.4, "types": ["plein", "libre"] }, "honesty": 0.95, "votes": 0.5
+    },
+    {
+      "id": "konan", "name": "Konan", "age": 45,
+      "job": "fonctionnaire dans un ministère au Plateau",
+      "style": "français soutenu et poli, phrases complètes, vouvoie l'assistant",
+      "routine": ["Abobo", "Plateau"],
+      "chatty": 0.5, "reports": { "chance": 0.3, "types": ["bouchon", "panne"] }, "honesty": 1, "votes": 0.7
+    },
+    {
+      "id": "mariam", "name": "Mariam", "age": 38,
+      "job": "commerçante au grand marché d'Adjamé",
+      "style": "écrit vite sur son téléphone, fautes de frappe, peu de ponctuation, parfois des mots dioula",
+      "routine": ["Koumassi", "Adjamé", "Treichville"],
+      "chatty": 0.6, "reports": { "chance": 0.5, "types": ["plein", "bouchon"] }, "honesty": 0.9, "votes": 0.4
+    },
+    {
+      "id": "yao-livreur", "name": "Yao", "age": 28,
+      "job": "livreur à pied qui enchaîne les courses",
+      "style": "direct, pressé, demande surtout où est son bus et combien de temps il attend",
+      "routine": ["Marcory", "Treichville", "Plateau", "Port-Bouët"],
+      "chatty": 0.7, "reports": { "chance": 0.6, "types": ["bouchon", "inonde", "panne"] }, "honesty": 0.9, "votes": 0.8
+    },
+    {
+      "id": "fatou", "name": "Fatou", "age": 63,
+      "job": "retraitée qui va à ses rendez-vous au CHU de Treichville",
+      "style": "questions simples, demande l'arrêt le plus proche, se perd facilement, très polie",
+      "routine": ["Treichville", "Cocody", "Marcory"],
+      "chatty": 0.9, "reports": { "chance": 0.1, "types": ["libre"] }, "honesty": 1, "votes": 0.3
+    },
+    {
+      "id": "ibrahim", "name": "Ibrahim", "age": 17,
+      "job": "lycéen à Abobo",
+      "style": "langage SMS très abrégé (koi, pr, ya, tkt), nouchi, numéros collés aux mots (bus81)",
+      "routine": ["Abobo", "Adjamé", "Angré"],
+      "chatty": 0.8, "reports": { "chance": 0.3, "types": ["controleur", "plein"] }, "honesty": 0.85, "votes": 0.6
+    },
+    {
+      "id": "aminata", "name": "Aminata", "age": 34,
+      "job": "infirmière de garde au CHU de Treichville, horaires tôt le matin ou tard le soir",
+      "style": "précise, demande les horaires et si le bus roule encore",
+      "routine": ["Yopougon", "Treichville"],
+      "chatty": 0.6, "reports": { "chance": 0.3, "types": ["plein", "libre"] }, "honesty": 1, "votes": 0.6
+    },
+    {
+      "id": "serge", "name": "Serge", "age": 25,
+      "job": "vendeur ambulant qui monte sans ticket quand il peut",
+      "style": "nouchi, cherche surtout à savoir s'il y a des contrôleurs",
+      "routine": ["Adjamé", "Attécoubé", "Yopougon", "Plateau"],
+      "chatty": 0.7, "reports": { "chance": 0.7, "types": ["controleur"] }, "honesty": 0.4, "votes": 0.9
+    }
+  ]
+}

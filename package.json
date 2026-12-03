@@ -9,7 +9,8 @@
     "build": "npm run build --prefix client",
     "start": "npm start --prefix server",
     "simulate": "npm run simulate --prefix server",
-    "import-osm": "npm run import-osm --prefix server --"
+    "import-osm": "npm run import-osm --prefix server --",
+    "agents": "npm run agents --prefix server --"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"
