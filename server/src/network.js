@@ -176,7 +176,10 @@ export function placeItineraries(from, to, factor = () => 1) {
     // à égalité de lignes : monter le plus tard possible, descendre le plus tôt possible (trajet le plus court)
     const best = (ks, later) => ks.reduce((x, k) => (x < 0 || servedAt(st(k)) > servedAt(st(x)) || (servedAt(st(k)) === servedAt(st(x)) && (later ? k > x : k < x)) ? k : x), -1);
     const bi = from.place ? best(boards, true) : boards[boards.length - 1];
-    const alights = ti.filter((m) => m > bi && st(m) !== st(bi));
+    const after = ti.filter((m) => m > bi && st(m) !== st(bi));
+    // entre deux lieux, descendre au moins 2 arrêts plus loin si la ligne le permet (pas juste de l'autre côté de la limite)
+    const further = from.place && to.place ? after.filter((m) => m - bi >= 2) : [];
+    const alights = further.length ? further : after;
     const aj = to.place ? best(alights, false) : alights[0];
     const l = leg(g, bi, aj, factor);
     all.push({ legs: [l], rideSec: l.rideSec, fare: linesById.get(g.lineId).fare });
@@ -189,7 +192,9 @@ export function placeItineraries(from, to, factor = () => 1) {
     else for (const a of froms) for (const b of tos) all.push(...itineraries(a.id, b.id, factor, false));
   }
   if (!all.length) all.push(...itineraries(from.id, to.id, factor));
-  return cleanOptions(all);
+  // entre deux lieux voisins, « 1 arrêt » ne fait que franchir la limite : on garde les vrais trajets s'il y en a
+  const hop = (o) => from.place && to.place && o.legs.length === 1 && o.legs[0].stops <= 1;
+  return cleanOptions(all.some((o) => !hop(o)) ? all.filter((o) => !hop(o)) : all);
 }
 
 const servedCache = new Map();

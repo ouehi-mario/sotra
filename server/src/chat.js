@@ -8,6 +8,7 @@ import {
 } from './network.js';
 import { distance } from './geo.js';
 import { planTrip } from './plan.js';
+import { hhmm, parseWhen, whenLabel } from './when.js';
 import { arrivals, computeVehicles, lineStatus, publicReports } from './realtime.js';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -24,7 +25,7 @@ const stopWhere = (id) => {
 // prix inconnu : on n'en parle pas (les tarifs ne sont pas dans OpenStreetMap)
 const price = (fare) => (fare ? `, ${fare} F` : '');
 /** « le prochain 81 est à 3 arrêts, il arrive dans 6 min » */
-const busWhen = (a) => `${a.stopsAway && !a.scheduled ? `à ${a.stopsAway} arrêt${a.stopsAway > 1 ? 's' : ''}, ` : ''}arrive dans ${mins(a.etaSec)} min (${a.estimated ? (a.scheduled ? 'premier départ prévu' : "estimé d'après les horaires") : `en direct, vu par ${a.riders} passager(s)`})`;
+const busWhen = (a) => a.atTime ? `passe vers ${hhmm(a.atTime)} (horaire prévu, estimé : pas en direct)` : `${a.stopsAway && !a.scheduled ? `à ${a.stopsAway} arrêt${a.stopsAway > 1 ? 's' : ''}, ` : ''}arrive dans ${mins(a.etaSec)} min (${a.estimated ? (a.scheduled ? 'premier départ prévu' : "estimé d'après les horaires") : `en direct, vu par ${a.riders} passager(s)`})`;
 
 /** D'où vient la position de l'utilisateur, en clair (démo ou GPS, et sa précision). */
 function positionNote(location) {
@@ -69,9 +70,12 @@ export function tripRoles(prepared, hits) {
 }
 
 /** Analyse la question et rassemble les faits utiles. */
-export function buildFacts(text, location) {
+export function buildFacts(text, location, now = Date.now()) {
   const facts = [];
   let card = null;
+  // « demain 6h », « à 18 h 30 » : départ plus tard. On retire l'heure de la phrase (« 30 » n'est pas la ligne 30).
+  const when = parseWhen(text, now);
+  if (when) text = when.rest;
   const t = prepare(text).trim(); // texte normalisé, fautes de frappe corrigées
   const vehicles = computeVehicles();
   const hits = findStopsWithIndex(text);
@@ -223,7 +227,8 @@ export function buildFacts(text, location) {
     const to = roles.to || stops.filter((s) => s !== from).pop() || stops[stops.length - 1];
     const label = (s) => s.place || s.name;
     facts.push(`Trajet compris : départ ${label(from)}, arrivée ${label(to)}. Commence ta réponse par « De ${label(from)} à ${label(to)} : ».${roles.sure ? '' : " (Le sens n'est pas sûr : à la fin, propose en quelques mots d'inverser si l'utilisateur voulait l'inverse.)"}`);
-    const plan = planTrip(from, to, vehicles);
+    const plan = planTrip(from, to, vehicles, { at: when?.at });
+    if (plan?.at) facts.push(`Départ voulu : ${whenLabel(plan.at, now)}. Les heures de passage sont des horaires prévus (estimés d'après la fréquence), pas des bus en direct : donne l'heure (« vers 6 h 12 »), jamais « dans X min ».`);
     if (plan?.options.length) {
       card = { type: 'itinerary', ...plan };
       plan.options.forEach((o, i) => {
@@ -290,7 +295,7 @@ function fallbackAnswer(facts, card) {
     const o = card.options[0];
     const legs = o.legs.map((l, i) => `${l.walkM ? `${i ? 'Ensuite, marche' : 'Marche'} ${l.walkM} m jusqu'à ${stopName(l.from)}. ` : ''}${i && !l.walkM ? 'Ensuite, prends' : 'Prends'} le ${l.lineId}${l.alt?.length ? ` (ou le ${altList(l.alt, ', le ')})` : ''} à ${stopName(l.from)} (direction ${l.direction}) et descends à ${stopName(l.to)}.`).join(' ');
     const nb = o.nextBus;
-    const when = nb ? ` Le prochain ${o.legs[0].lineId} ${nb.stopsAway && !nb.scheduled ? `est à ${nb.stopsAway} arrêt${nb.stopsAway > 1 ? 's' : ''} de ${stopName(o.legs[0].from)}, il ` : ''}arrive dans ${mins(nb.etaSec)} min${nb.estimated ? ' (estimé)' : ' (en direct)'}.` : '';
+    const when = nb?.atTime ? ` Le ${o.legs[0].lineId} passe à ${stopName(o.legs[0].from)} ${whenLabel(nb.atTime)} (horaire prévu).` : nb ? ` Le prochain ${o.legs[0].lineId} ${nb.stopsAway && !nb.scheduled ? `est à ${nb.stopsAway} arrêt${nb.stopsAway > 1 ? 's' : ''} de ${stopName(o.legs[0].from)}, il ` : ''}arrive dans ${mins(nb.etaSec)} min${nb.estimated ? ' (estimé)' : ' (en direct)'}.` : '';
     return `${card.fromName && card.toName ? `De ${card.fromName} à ${card.toName} : ` : ''}${legs}${o.walkEndM ? ` Puis marche ${o.walkEndM} m.` : ''}${when} Trajet d'environ ${mins(o.rideSec)} min${o.fare ? ` pour ${o.fare} F` : ''}.`;
   }
   if (!facts.length) {
@@ -307,7 +312,8 @@ const lineNum = (id) => Number.parseInt(id, 10);
 export function consistent(reply, card) {
   if (card?.type !== 'itinerary') return true;
   const known = new Set([...linesById.keys()].map(lineNum));
-  const said = [...String(reply).matchAll(/(?<![\d,.])(\d{1,3})(?![\d,.]|\s*(?:min|mn|arr[eê]t|f\b|fcfa|francs?|m\b|km|h\b|heures?|passag|%|fois|personnes?|s\b))/gi)]
+  // « vers 6 h 12 » : des heures, pas des lignes
+  const said = [...String(reply).replace(/d{1,2}s*hs*d{2}/gi, ' ').matchAll(/(?<![\d,.])(\d{1,3})(?![\d,.]|\s*(?:min|mn|arr[eê]t|f\b|fcfa|francs?|m\b|km|h\b|heures?|passag|%|fois|personnes?|s\b))/gi)]
     .map((m) => Number(m[1])).filter((n) => known.has(n));
   if (!said.length) return false;
   const ids = (l) => [l.lineId, ...(l.alt || [])].map(lineNum);

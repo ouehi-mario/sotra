@@ -16,7 +16,7 @@ export const api = {
   /** Le prochain bus de chaque ligne à cet arrêt. */
   nextPerLine: (stopId) => request('GET', `/api/stops/${encodeURIComponent(stopId)}/arrivals?each=1`),
   lineStatus: (lineId, dir) => request('GET', `/api/lines/${encodeURIComponent(lineId)}/status?dir=${dir}`),
-  itinerary: (from, to) => request('GET', `/api/itinerary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+  itinerary: (from, to, at) => request('GET', `/api/itinerary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${at ? `&at=${at}` : ''}`),
   report: (body) => request('POST', '/api/reports', body),
   vote: (id, body) => request('POST', `/api/reports/${encodeURIComponent(id)}/vote`, body),
   saveUser: (body) => request('POST', '/api/users', body),

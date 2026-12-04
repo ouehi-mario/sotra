@@ -338,7 +338,7 @@ export function AppProvider({ children }) {
   }, [network, busAlert, notify]);
 
   // « Réveille-moi à cet arrêt » : sans partager son trajet, une alerte quand le GPS arrive près de l'arrêt
-  const [wakeAlert, setWakeAlert] = useState(() => load('gb_wake_alert', null)); // { stopId, lineId, at, armed }
+  const [wakeAlert, setWakeAlert] = useState(() => load('gb_wake_alert', null)); // { stopId, prevStopId, lineId, at, armed }
   useEffect(() => { store('gb_wake_alert', wakeAlert); }, [wakeAlert]);
   useEffect(() => {
     if (!network || !wakeAlert || !location) return;
@@ -348,8 +348,10 @@ export function AppProvider({ children }) {
     const d = distance(location, stop);
     // armé seulement une fois loin de l'arrêt : pas de réveil immédiat si on le règle en étant déjà tout près
     if (!wakeAlert.armed) { if (d > 600) setWakeAlert({ ...wakeAlert, armed: true }); return; }
-    if (d > 400) return;
-    notify('wake', 'Réveille-toi, ton arrêt arrive !', `Tu arrives à ${stop.name}. Prépare-toi à descendre.`, `wakealert:${wakeAlert.stopId}:${wakeAlert.at}`);
+    // un arrêt avant (à 150 m de l'arrêt précédent), sinon au plus tard à 400 m de l'arrêt
+    const prev = wakeAlert.prevStopId && network.stopsById.get(wakeAlert.prevStopId);
+    if (d > 400 && !(prev && distance(location, prev) < 150)) return;
+    notify('wake', 'Réveille-toi, ton arrêt arrive !', `Prochain arrêt : ${stop.name}. Prépare-toi à descendre.`, `wakealert:${wakeAlert.stopId}:${wakeAlert.at}`);
     setWakeAlert(null);
   }, [network, wakeAlert, location, notify]);
 

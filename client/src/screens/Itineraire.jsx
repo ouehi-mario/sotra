@@ -7,16 +7,25 @@ import { distance, fmtFare, fmtMin } from '../lib/geo.js';
 import { canBoard } from '../lib/board.js';
 import { altList, refName } from '../lib/places.js';
 import { addRecent } from '../lib/recent.js';
+import { hhmm, nextTime, tomorrowAt, whenLabel } from '../lib/when.js';
+
+/** Heure d'arrivée prévue : passage du bus + durée du trajet (+ marche à la fin). */
+const arrivalAt = (o) => (o.nextBus ? (o.nextBus.atTime || Date.now() + o.nextBus.etaSec * 1000) + (o.rideSec + (o.walkEndM || 0) / 1.2) * 1000 : null);
+/** « demain vers 6 h 46 », « vers 8 h 10 » */
+const around = (t) => whenLabel(t).replace(/(^|\s)à /, '$1vers ');
 import { useApp } from '../lib/store.jsx';
 
 export default function Itineraire() {
-  const { network, location, vehicles, favorites, saveFavorites, busAlert, setBusAlert, setToast } = useApp();
+  const { network, location, vehicles, favorites, saveFavorites, busAlert, setBusAlert, wakeAlert, setWakeAlert, setToast } = useApp();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const nearest = useMemo(() => (location ? network.stations.reduce((b, s) => (!b || distance(location, s) < distance(location, b) ? s : b), null)?.id : ''), [location, network]);
   // départ : celui demandé, sinon l'arrêt le plus proche (un champ vidé reste vide)
   const from = params.has('from') ? params.get('from') : nearest;
   const to = params.get('to') || '';
+  // « Partir à » : vide = maintenant ; sinon l'heure voulue (horaires prévus, pas de bus en direct)
+  const at = Number(params.get('at')) > Date.now() ? Number(params.get('at')) : null;
+  const [pickTime, setPickTime] = useState(false);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -30,16 +39,52 @@ export default function Itineraire() {
     if (!from || !to || from === to) return undefined;
     let alive = true;
     setLoading(true);
-    const load = () => api.itinerary(from, to)
+    const load = () => api.itinerary(from, to, at)
       .then((r) => { if (!alive) return; setResult(r); setError(''); if (r.options.length) addRecent(from, to); })
       .catch((e) => alive && setError(e.message))
       .finally(() => alive && setLoading(false));
     load();
     const t = setInterval(load, 15000);
     return () => { alive = false; clearInterval(t); };
-  }, [from, to]);
+  }, [from, to, at]);
 
-  const set = (patch) => setParams({ from, to, ...patch }, { replace: true });
+  const set = (patch) => {
+    const next = { from, to, ...(at ? { at: String(at) } : {}), ...patch };
+    if (!next.at) delete next.at;
+    setParams(next, { replace: true });
+  };
+  const later = Boolean(result?.at);
+  const WHEN = [
+    { label: 'Maintenant', at: '' },
+    { label: 'Dans 1 h', at: String(Date.now() + 3600_000) },
+    { label: 'Demain 6 h', at: String(tomorrowAt(6)) },
+    { label: 'Demain 7 h', at: String(tomorrowAt(7)) }
+  ];
+  const whenOn = (w) => (w.at ? Boolean(at) && Math.abs(Number(w.at) - at) < 5 * 60_000 : !at);
+  const otherTime = Boolean(at) && !WHEN.some((w) => w.at && whenOn(w));
+
+  // réveil : vibre à l'arrêt d'avant la descente (et au plus tard à 400 m de l'arrêt)
+  const lastLeg = (o) => o.legs[o.legs.length - 1];
+  const prevStopOf = (l) => {
+    const ids = network.geoms.get(`${l.lineId}:${l.dir}`)?.stopIds || [];
+    const i = ids.indexOf(l.to);
+    return i > 0 ? ids[i - 1] : null;
+  };
+  const wakeOn = (o) => wakeAlert?.stopId === lastLeg(o).to;
+  const toggleWake = (o) => {
+    const l = lastLeg(o);
+    if (wakeOn(o)) return setWakeAlert(null);
+    setWakeAlert({ stopId: l.to, prevStopId: prevStopOf(l), lineId: l.lineId, at: Date.now() });
+    setToast({ title: 'Réveil activé', body: `Ton téléphone vibrera un arrêt avant ${name(l.to)}.` });
+  };
+
+  // partage WhatsApp : « Je prends le 43, j'arrive vers 8 h 10 »
+  const share = (o) => {
+    const first = o.legs[0], arr = arrivalAt(o);
+    const lines = o.legs.map((l) => l.lineId).join(' puis le ');
+    const text = `Je prends le ${lines} à ${name(first.from)} pour ${refName(network, to)}${arr ? `, j'arrive ${later ? around(arr) : `vers ${hhmm(arr)}`}` : ''}. Suis les bus en direct sur GbêBus : ${window.location.origin}/itineraire?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+  };
   const name = (id) => network.stopsById.get(id)?.name;
   const isFav = favorites.some((f) => f.from === from && f.to === to);
   const addFav = (label) => saveFavorites([...favorites, { id: `f${Date.now()}`, label: label.trim().slice(0, 30) || 'Mon trajet', from, to }]).then(() => { setFavSaved(true); setToast({ title: 'Favori enregistré', body: `${label.trim() || 'Mon trajet'} : le prochain bus s'affiche sur l'accueil.` }); }).catch((e) => setError(e.message));
@@ -53,7 +98,22 @@ export default function Itineraire() {
             <PlaceInput id="it-from" label="Je suis à" value={from} onChange={(v) => set({ from: v })} myPosition hint={from && from === nearest ? <PositionNote /> : null} />
             <button className="btn sm ghost" style={{ alignSelf: 'center' }} onClick={() => set({ from: to, to: from })} disabled={!from && !to}>⇅ Inverser</button>
             <PlaceInput id="it-to" label="Je vais à" value={to} onChange={(v) => set({ to: v })} />
+            <div className="label" style={{ marginTop: 2 }}>Partir</div>
+            <div className="quickchips" role="radiogroup" aria-label="Heure de départ">
+              {WHEN.map((w) => (
+                <button key={w.label} type="button" role="radio" aria-checked={whenOn(w)} className={`quickchip ${whenOn(w) ? 'on' : ''}`} onClick={() => { setPickTime(false); set({ at: w.at }); }}>{w.label}</button>
+              ))}
+              <button type="button" role="radio" aria-checked={otherTime} className={`quickchip ${otherTime ? 'on' : ''}`} onClick={() => setPickTime(true)}>
+                {otherTime ? whenLabel(at) : 'Autre heure…'}
+              </button>
+            </div>
+            {pickTime && (
+              <label className="field" htmlFor="it-time">Heure de départ
+                <input id="it-time" type="time" className="input" onChange={(e) => { const [h, m] = e.target.value.split(':').map(Number); if (Number.isFinite(h)) set({ at: String(nextTime(h, m || 0)) }); }} />
+              </label>
+            )}
           </div>
+          {later && <div className="banner info">Départ {whenLabel(result.at)} : heures de passage prévues d'après la fréquence des lignes (estimées, pas en direct).</div>}
 
           {error && <div className="banner warn">{error}</div>}
           {loading && !result && <div className="card empty">Je cherche ton bus…</div>}
@@ -85,30 +145,36 @@ export default function Itineraire() {
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <div className="big" style={{ fontSize: 20 }}>{fmtMin(o.rideSec)}</div>
-                    {o.fare ? <div className="small">{fmtFare(o.fare)}</div> : null}
+                    {o.fare ? <div className="small">{o.legs.length > 1 ? 'Total ' : ''}{fmtFare(o.fare)}</div> : null}
                   </div>
                 </div>
                 {o.legs.map((l, k) => (
                   <div key={k} className="small" style={{ fontSize: 13 }}>
                     {k > 0 && <strong>Correspondance à {name(l.from)} · </strong>}
                     {l.walkM ? `À pied ${l.walkM} m jusqu'à l'arrêt · ` : ''}
-                    Ligne {l.lineId}{l.alt?.length ? <> (ou {altList(l.alt)})</> : ''} vers {l.direction} : de <strong style={{ color: 'var(--ink)' }}>{name(l.from)}</strong> à <strong style={{ color: 'var(--ink)' }}>{name(l.to)}</strong> ({l.stops} arrêt{l.stops > 1 ? 's' : ''})
+                    Ligne {l.lineId}{l.alt?.length ? <> (ou {altList(l.alt)})</> : ''} vers {l.direction} : de <strong style={{ color: 'var(--ink)' }}>{name(l.from)}</strong> à <strong style={{ color: 'var(--ink)' }}>{name(l.to)}</strong> ({l.stops} arrêt{l.stops > 1 ? 's' : ''}){network.linesById.get(l.lineId)?.fare ? <> · <strong style={{ color: 'var(--ink)' }}>{fmtFare(network.linesById.get(l.lineId).fare)}</strong></> : ''}
                   </div>
                 ))}
                 {o.walkEndM && <div className="small" style={{ fontSize: 13 }}>Puis {o.walkEndM} m à pied jusqu'à l'arrivée</div>}
                 <div className="row" style={{ padding: 10, borderRadius: 12, background: 'var(--accent-soft)' }}>
                   <LiveDot live={nb && !nb.estimated} />
                   <span className="grow" style={{ fontSize: 14 }}>
-                    {nb ? <>Le {first.lineId} {nb.stopsAway && !nb.scheduled ? `est à ${nb.stopsAway} arrêt${nb.stopsAway > 1 ? 's' : ''}, il ` : ''}arrive dans <strong>{fmtMin(nb.etaSec)}</strong> {nb.estimated ? '(estimé)' : `(en direct, ${nb.riders} passager${nb.riders > 1 ? 's' : ''})`}</> : 'Aucun bus repéré pour le moment'}
+                    {nb?.atTime ? <>Le {first.lineId} passe à {name(first.from)} <strong>{around(nb.atTime)}</strong> (horaire prévu)</> : nb ? <>Le {first.lineId} {nb.stopsAway && !nb.scheduled ? `est à ${nb.stopsAway} arrêt${nb.stopsAway > 1 ? 's' : ''}, il ` : ''}arrive dans <strong>{fmtMin(nb.etaSec)}</strong> {nb.estimated ? '(estimé)' : `(en direct, ${nb.riders} passager${nb.riders > 1 ? 's' : ''})`}</> : 'Aucun bus repéré pour le moment'}
                   </span>
                 </div>
                 <div className="row" style={{ gap: 8 }}>
                   <Link to={`/carte?line=${first.lineId}&stop=${first.from}`} className="btn ghost grow">Sur la carte</Link>
-                  {canBoard(location, { bus: nb && vehicles.find((v) => v.id === nb.vehicleId), stop: network.stopsById.get(first.from), etaSec: nb?.etaSec }).ok
+                  {later ? null : canBoard(location, { bus: nb && vehicles.find((v) => v.id === nb.vehicleId), stop: network.stopsById.get(first.from), etaSec: nb?.etaSec }).ok
                     ? <button className="btn grow" onClick={() => navigate(`/trajet?line=${first.lineId}&dir=${first.dir}&dest=${first.to}`)}>Je monte</button>
                     : busAlert?.lineId === first.lineId && busAlert.dir === first.dir && busAlert.stopId === first.from
                       ? <button className="btn grow ghost" onClick={() => setBusAlert(null)}>🔔 Alerte activée · annuler</button>
                       : <button className="btn grow" onClick={() => { setBusAlert({ lineId: first.lineId, dir: first.dir, stopId: first.from, at: Date.now() }); setToast({ title: 'Alerte activée', body: `Je te préviens quand le ${first.lineId} arrive à ${name(first.from)}.` }); }}>Préviens-moi</button>}
+                </div>
+                <div className="row" style={{ gap: 8 }}>
+                  <button className={`btn sm grow ${wakeOn(o) ? '' : 'ghost'}`} onClick={() => toggleWake(o)}>
+                    {wakeOn(o) ? '⏰ Réveil activé · annuler' : '⏰ Réveil avant mon arrêt'}
+                  </button>
+                  <button className="btn sm ghost" onClick={() => share(o)} aria-label="Partager ce trajet sur WhatsApp">Partager</button>
                 </div>
               </div>
             );

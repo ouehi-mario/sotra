@@ -421,6 +421,35 @@ export function arrivals(stopId, vehicles = computeVehicles()) {
   return out.sort((a, b) => a.etaSec - b.etaSec);
 }
 
+/**
+ * Bus prévu à un arrêt pour un départ plus tard (« demain 6 h ») : le premier qui y passe à partir de at,
+ * d'après la fréquence et les heures de service de la ligne. Ce n'est qu'une estimation.
+ */
+export function scheduledArrival(lineId, dir, stopId, at) {
+  const line = linesById.get(lineId);
+  const g = line && geom(lineId, dir);
+  if (!g || line.suspended) return null;
+  const idx = indexInGeom(g, stopId);
+  if (idx < 0) return null;
+  const travelMs = travelSec(g, 0, g.stopProgress[idx], 1) * 1000;
+  let dep = lastDeparture(line, dir, at - travelMs) + line.headwayMin * 60_000;
+  if (!inService(line, dep)) dep = nextServiceStart(line, dep);
+  const time = Math.round(dep + travelMs);
+  return {
+    vehicleId: `plan-${lineId}-${dir}-${dep}`,
+    lineId,
+    dir,
+    color: line.color,
+    estimated: true,
+    scheduled: true,
+    riders: 0,
+    occupancy: null,
+    stopsAway: idx,
+    atTime: time,
+    etaSec: Math.round((time - Date.now()) / 1000)
+  };
+}
+
 /** Détail d'une ligne dans un sens : arrêts, bus, temps d'attente. */
 export function lineStatus(lineId, dir, vehicles = computeVehicles()) {
   const g = geom(lineId, dir);

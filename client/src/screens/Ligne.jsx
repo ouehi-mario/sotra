@@ -88,7 +88,7 @@ export default function Ligne() {
                   {/* réveil : vibre et prévient quand on approche de cet arrêt (à ~400 m), même sans partager son trajet */}
                   {!me && (wakeAlert?.stopId === s.id
                     ? <button type="button" className="wakebtn on" onClick={() => setWakeAlert(null)}>⏰ Réveil activé · annuler</button>
-                    : <button type="button" className="wakebtn" aria-label={`Réveille-moi à ${s.name}`} onClick={() => { setWakeAlert({ stopId: s.id, lineId: line.id, at: Date.now() }); setToast({ title: 'Réveil activé', body: `Ton téléphone vibrera en arrivant à ${s.name}.` }); }}>⏰ Réveille-moi ici</button>)}
+                    : <button type="button" className="wakebtn" aria-label={`Réveille-moi à ${s.name}`} onClick={() => { setWakeAlert({ stopId: s.id, prevStopId: i > 0 ? stops[i - 1].id : null, lineId: line.id, at: Date.now() }); setToast({ title: 'Réveil activé', body: `Ton téléphone vibrera un arrêt avant ${s.name}.` }); }}>⏰ Réveille-moi ici</button>)}
                   {ctrlAt.has(stationOf(s.id)) && <span className="pill" style={{ background: 'var(--slate)', color: '#fff' }}>Contrôle signalé</span>}
                   {s.buses.map((b) => (
                     <div key={b.id} className="busrow">

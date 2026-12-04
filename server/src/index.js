@@ -61,7 +61,9 @@ app.get('/api/lines/:id/status', (req, res) => {
 
 app.get('/api/itinerary', (req, res) => {
   // un arrêt (identifiant) ou un lieu (« place:Yopougon ») de chaque côté : même calcul que l'assistant
-  const plan = planTrip(String(req.query.from || ''), String(req.query.to || ''));
+  // ?at= (millisecondes) : partir plus tard, avec les horaires prévus
+  const at = Number(req.query.at);
+  const plan = planTrip(String(req.query.from || ''), String(req.query.to || ''), undefined, { at: Number.isFinite(at) ? at : undefined });
   if (!plan) return bad(res, 'Départ et arrivée requis');
   res.json(plan);
 });
