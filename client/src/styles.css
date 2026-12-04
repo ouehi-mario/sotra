@@ -280,3 +280,9 @@ select.input { appearance: auto; }
 .stoplist .dot { width: 10px; height: 10px; border-radius: 5px; border: 2px solid var(--muted); background: #fff; flex-shrink: 0; }
 .stoplist li.on .dot { border-color: var(--ink); background: var(--ink); }
 .linkbtn { border: none; background: none; padding: 0; color: var(--accent-text); font-weight: 600; font-size: 14px; cursor: pointer; text-decoration: underline; }
+
+/* Ligne : choisir l'arrêt où monter / descendre */
+.tl-item.pickable { cursor: pointer; }
+.tl-item.pickable:active .tl-body { background: var(--accent-soft); border-radius: 10px; }
+.tl-item.dim { opacity: .4; }
+.pickhint { align-self: flex-start; margin-top: 4px; padding: 4px 10px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; }

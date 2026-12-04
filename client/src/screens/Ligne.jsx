@@ -9,10 +9,14 @@ export default function Ligne() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const { network, location, reports, favLines, toggleFavLine, wakeAlert, setWakeAlert, setToast } = useApp();
+  const { network, location, reports, favLines, toggleFavLine, wakeAlert, trip, setPlan } = useApp();
   const line = network.linesById.get(id);
   const dir = Number(params.get('dir')) === 1 && line?.directions[1] ? 1 : 0;
   const [status, setStatus] = useState(null);
+  // « Choisir ce trajet » : d'abord l'arrêt où on monte, puis celui où on descend
+  const [pick, setPick] = useState(null); // null | 'from' | 'to'
+  const [from, setFrom] = useState(null);
+  useEffect(() => { setPick(null); setFrom(null); }, [id, dir]);
 
   useEffect(() => {
     if (!line) return;
@@ -40,6 +44,29 @@ export default function Ligne() {
   const ctrlAt = new Set(reports.filter((r) => r.type === 'controleur' && r.stopId).map((r) => stationOf(r.stopId)));
   const stops = status?.stops || line.directions[dir].stopIds.map((sid) => ({ id: sid, name: network.stopsById.get(sid).name, buses: [], etaSec: null }));
   const fav = favLines.includes(line.id);
+  const ids = line.directions[dir].stopIds;
+  const fromIdx = from ? ids.indexOf(from) : -1;
+  const inThisBus = trip && trip.lineId === line.id;
+  const choose = () => {
+    // mon arrêt n'est proposé d'office que s'il est demandé ou tout près de moi
+    const near = params.get('stop') || (location && distance(location, network.stopsById.get(myStop)) < 800);
+    if (myStop && near && ids.indexOf(myStop) < ids.length - 1) { setFrom(myStop); setPick('to'); } else setPick('from');
+  };
+  const tapStop = (sid, i) => {
+    if (pick === 'from') { if (i < ids.length - 1) { setFrom(sid); setPick('to'); } return; }
+    if (pick !== 'to' || i <= fromIdx) return;
+    // le trajet choisi devient « Mon trajet » : ses arrêts, son prochain bus, les alertes
+    const g = network.geoms.get(`${line.id}:${dir}`);
+    const meters = g?.stopProgress ? g.stopProgress[i] - g.stopProgress[fromIdx] : (i - fromIdx) * 500;
+    const rideSec = Math.round(meters / 4.5 + (i - fromIdx) * 20);
+    const name = (x) => network.stopsById.get(x)?.name || x;
+    setPlan({
+      from, to: sid, fromName: name(from), toName: name(sid), at: null,
+      legs: [{ lineId: line.id, dir, direction: line.directions[dir].label, from, to: sid, stops: i - fromIdx, rideSec }],
+      rideSec, walkEndM: null, fare: line.fare || null, nextBus: null, savedAt: Date.now()
+    });
+    navigate('/mon-trajet');
+  };
 
   return (
     <div className="screen">
@@ -70,10 +97,12 @@ export default function Ligne() {
       <div className="scroll">
         <div className="tl" style={{ padding: '14px 20px' }}>
           {stops.map((s, i) => {
-            const me = s.id === myStop;
+            const me = pick ? s.id === from : s.id === myStop;
             const color = me ? 'var(--blue)' : line.color;
+            const can = pick === 'from' ? i < stops.length - 1 : pick === 'to' ? i > fromIdx : false;
             return (
-              <div key={s.id} className="tl-item">
+              <div key={s.id} className={`tl-item${pick ? (can ? ' pickable' : ' dim') : ''}`} role={can ? 'button' : undefined} tabIndex={can ? 0 : undefined}
+                onClick={can ? () => tapStop(s.id, i) : undefined} onKeyDown={can ? (e) => e.key === 'Enter' && tapStop(s.id, i) : undefined}>
                 <div className="tl-rail">
                   <div className="rail" style={{ height: 8, background: i === 0 ? 'transparent' : line.color }} />
                   <div className="node" style={{ borderColor: color }} />
@@ -84,11 +113,10 @@ export default function Ligne() {
                     <div className="grow" style={{ fontSize: 15, fontWeight: me ? 700 : 500 }}>{s.name}</div>
                     <div className="small" style={{ fontSize: 13 }}>{s.etaSec != null ? fmtMin(s.etaSec) : i === stops.length - 1 ? 'terminus' : '—'}</div>
                   </div>
-                  {me && <span className="pill" style={{ background: 'var(--blue-soft)', color: '#1E3A8A' }}>Ton arrêt</span>}
-                  {/* réveil : vibre et prévient quand on approche de cet arrêt (à ~400 m), même sans partager son trajet */}
-                  {!me && (wakeAlert?.stopId === s.id
-                    ? <button type="button" className="wakebtn on" onClick={() => setWakeAlert(null)}>⏰ Réveil activé · annuler</button>
-                    : <button type="button" className="wakebtn" aria-label={`Réveille-moi à ${s.name}`} onClick={() => { setWakeAlert({ stopId: s.id, prevStopId: i > 0 ? stops[i - 1].id : null, lineId: line.id, at: Date.now() }); setToast({ title: 'Réveil activé', body: `Ton téléphone vibrera un arrêt avant ${s.name}.` }); }}>⏰ Réveille-moi ici</button>)}
+                  {me && <span className="pill" style={{ background: 'var(--blue-soft)', color: '#1E3A8A' }}>{pick ? 'Tu montes ici' : 'Ton arrêt'}</span>}
+                  {pick === 'to' && can && <span className="pickhint">Descendre ici ›</span>}
+                  {pick === 'from' && can && <span className="pickhint">Monter ici ›</span>}
+                  {!pick && wakeAlert?.stopId === s.id && <span className="pill" style={{ background: 'var(--accent-soft)', color: 'var(--ink)' }}>⏰ Réveil activé</span>}
                   {ctrlAt.has(stationOf(s.id)) && <span className="pill" style={{ background: 'var(--slate)', color: '#fff' }}>Contrôle signalé</span>}
                   {s.buses.map((b) => (
                     <div key={b.id} className="busrow">
@@ -103,10 +131,25 @@ export default function Ligne() {
         </div>
       </div>
 
-      <div className="row" style={{ padding: '10px 16px 12px', gap: 10 }}>
-        <button className="btn grow" onClick={() => navigate(`/trajet?line=${line.id}&dir=${dir}`)}>Je suis dans le {line.id}</button>
-        <Link to="/signaler" className="btn ghost">Signaler</Link>
-      </div>
+      {pick ? (
+        <div className="col" style={{ padding: '10px 16px 12px', gap: 8, borderTop: '1px solid var(--line)', background: '#fff' }}>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>{pick === 'from' ? 'Touche l\'arrêt où tu montes' : 'Touche l\'arrêt où tu descends'}</div>
+          {pick === 'to' && (
+            <div className="small">
+              Tu montes à <strong style={{ color: 'var(--ink)' }}>{network.stopsById.get(from)?.name}</strong> ·{' '}
+              <button type="button" className="linkbtn" onClick={() => setPick('from')}>changer</button>
+            </div>
+          )}
+          <button className="btn ghost" onClick={() => { setPick(null); setFrom(null); }}>Annuler</button>
+        </div>
+      ) : (
+        <div className="row" style={{ padding: '10px 16px 12px', gap: 10 }}>
+          {inThisBus
+            ? <Link to="/trajet" className="btn grow">Tu es dans le {line.id} · voir</Link>
+            : <button className="btn grow" disabled={Boolean(line.suspended)} onClick={choose}>Choisir ce trajet</button>}
+          <Link to="/signaler" className="btn ghost">Signaler</Link>
+        </div>
+      )}
     </div>
   );
 }
