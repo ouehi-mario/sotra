@@ -36,5 +36,10 @@ self.addEventListener('fetch', (e) => {
 // Clic sur une notification : ouvre l'app
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: 'window' }).then((list) => (list[0] ? list[0].focus() : self.clients.openWindow('/'))));
+  const url = e.notification.data?.url || '/';
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then((list) => {
+    const c = list[0];
+    if (!c) return self.clients.openWindow(url);
+    return c.focus().then((w) => (w || c).navigate?.(url));
+  }));
 });

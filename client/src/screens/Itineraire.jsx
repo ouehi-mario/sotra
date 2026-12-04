@@ -7,16 +7,12 @@ import { distance, fmtFare, fmtMin } from '../lib/geo.js';
 import { canBoard } from '../lib/board.js';
 import { altList, refName } from '../lib/places.js';
 import { addRecent } from '../lib/recent.js';
-import { hhmm, nextTime, tomorrowAt, whenLabel } from '../lib/when.js';
-
-/** Heure d'arrivée prévue : passage du bus + durée du trajet (+ marche à la fin). */
-const arrivalAt = (o) => (o.nextBus ? (o.nextBus.atTime || Date.now() + o.nextBus.etaSec * 1000) + (o.rideSec + (o.walkEndM || 0) / 1.2) * 1000 : null);
-/** « demain vers 6 h 46 », « vers 8 h 10 » */
-const around = (t) => whenLabel(t).replace(/(^|\s)à /, '$1vers ');
+import { nextTime, tomorrowAt, whenLabel } from '../lib/when.js';
+import { around, makePlan, prevStopOf, samePlan, shareTrip } from '../lib/plan.js';
 import { useApp } from '../lib/store.jsx';
 
 export default function Itineraire() {
-  const { network, location, vehicles, favorites, saveFavorites, busAlert, setBusAlert, wakeAlert, setWakeAlert, setToast } = useApp();
+  const { network, location, vehicles, favorites, saveFavorites, busAlert, setBusAlert, wakeAlert, setWakeAlert, setToast, plan, setPlan } = useApp();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const nearest = useMemo(() => (location ? network.stations.reduce((b, s) => (!b || distance(location, s) < distance(location, b) ? s : b), null)?.id : ''), [location, network]);
@@ -63,28 +59,39 @@ export default function Itineraire() {
   const whenOn = (w) => (w.at ? Boolean(at) && Math.abs(Number(w.at) - at) < 5 * 60_000 : !at);
   const otherTime = Boolean(at) && !WHEN.some((w) => w.at && whenOn(w));
 
+  // Choisir un trajet (alerte, réveil, je monte) : il est gardé dans « Mon trajet », avec ses arrêts,
+  // pour y revenir d'un geste quand le bus arrive (sans refaire la recherche).
+  const keep = (o) => {
+    if (samePlan(plan, o)) return false;
+    setPlan(makePlan(result, o));
+    return true;
+  };
+  const kept = " Retrouve ce trajet dans « Mon trajet » sur l'accueil.";
+
   // réveil : vibre à l'arrêt d'avant la descente (et au plus tard à 400 m de l'arrêt)
   const lastLeg = (o) => o.legs[o.legs.length - 1];
-  const prevStopOf = (l) => {
-    const ids = network.geoms.get(`${l.lineId}:${l.dir}`)?.stopIds || [];
-    const i = ids.indexOf(l.to);
-    return i > 0 ? ids[i - 1] : null;
-  };
   const wakeOn = (o) => wakeAlert?.stopId === lastLeg(o).to;
   const toggleWake = (o) => {
     const l = lastLeg(o);
     if (wakeOn(o)) return setWakeAlert(null);
-    setWakeAlert({ stopId: l.to, prevStopId: prevStopOf(l), lineId: l.lineId, at: Date.now() });
-    setToast({ title: 'Réveil activé', body: `Ton téléphone vibrera un arrêt avant ${name(l.to)}.` });
+    setWakeAlert({ stopId: l.to, prevStopId: prevStopOf(network, l), lineId: l.lineId, at: Date.now() });
+    const isNew = keep(o);
+    setToast({ title: 'Réveil activé', body: `Ton téléphone vibrera un arrêt avant ${name(l.to)}.${isNew ? kept : ''}`, to: '/mon-trajet' });
+  };
+  const alertMe = (o) => {
+    const first = o.legs[0];
+    setBusAlert({ lineId: first.lineId, dir: first.dir, stopId: first.from, at: Date.now() });
+    const isNew = keep(o);
+    setToast({ title: 'Alerte activée', body: `Je te préviens quand le ${first.lineId} arrive à ${name(first.from)}.${isNew ? kept : ''}`, to: '/mon-trajet' });
+  };
+  const board = (o) => {
+    const first = o.legs[0];
+    keep(o);
+    navigate(`/trajet?line=${first.lineId}&dir=${first.dir}&dest=${first.to}`);
   };
 
-  // partage WhatsApp : « Je prends le 43, j'arrive vers 8 h 10 »
-  const share = (o) => {
-    const first = o.legs[0], arr = arrivalAt(o);
-    const lines = o.legs.map((l) => l.lineId).join(' puis le ');
-    const text = `Je prends le ${lines} à ${name(first.from)} pour ${refName(network, to)}${arr ? `, j'arrive ${later ? around(arr) : `vers ${hhmm(arr)}`}` : ''}. Suis les bus en direct sur GbêBus : ${window.location.origin}/itineraire?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
-    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
-  };
+  // partage WhatsApp : « Je prends le 43, j'arrive vers 8 h 10 » + lien vers ce trajet sur la carte
+  const share = (o) => shareTrip(network, o, refName(network, to), later);
   const name = (id) => network.stopsById.get(id)?.name;
   const isFav = favorites.some((f) => f.from === from && f.to === to);
   const addFav = (label) => saveFavorites([...favorites, { id: `f${Date.now()}`, label: label.trim().slice(0, 30) || 'Mon trajet', from, to }]).then(() => { setFavSaved(true); setToast({ title: 'Favori enregistré', body: `${label.trim() || 'Mon trajet'} : le prochain bus s'affiche sur l'accueil.` }); }).catch((e) => setError(e.message));
@@ -134,7 +141,7 @@ export default function Itineraire() {
               <div key={i} className="card col" style={{ gap: 12 }}>
                 <div className="row">
                   <div className="row grow" style={{ gap: 6 }}>
-                    {i === 0 && <span className="tag">Conseillé</span>}
+                    {samePlan(plan, o) ? <Link to="/mon-trajet" className="tag" style={{ background: 'var(--ink)', color: '#fff' }}>✓ Mon trajet</Link> : i === 0 && <span className="tag">Conseillé</span>}
                     {o.legs.map((l, k) => (
                       <span key={k} className="row" style={{ gap: 6 }}>
                         {k > 0 && <Icon name="walk" size={16} color="#5E6166" />}
@@ -165,10 +172,10 @@ export default function Itineraire() {
                 <div className="row" style={{ gap: 8 }}>
                   <Link to={`/carte?line=${first.lineId}&stop=${first.from}`} className="btn ghost grow">Sur la carte</Link>
                   {later ? null : canBoard(location, { bus: nb && vehicles.find((v) => v.id === nb.vehicleId), stop: network.stopsById.get(first.from), etaSec: nb?.etaSec }).ok
-                    ? <button className="btn grow" onClick={() => navigate(`/trajet?line=${first.lineId}&dir=${first.dir}&dest=${first.to}`)}>Je monte</button>
+                    ? <button className="btn grow" onClick={() => board(o)}>Je monte</button>
                     : busAlert?.lineId === first.lineId && busAlert.dir === first.dir && busAlert.stopId === first.from
                       ? <button className="btn grow ghost" onClick={() => setBusAlert(null)}>🔔 Alerte activée · annuler</button>
-                      : <button className="btn grow" onClick={() => { setBusAlert({ lineId: first.lineId, dir: first.dir, stopId: first.from, at: Date.now() }); setToast({ title: 'Alerte activée', body: `Je te préviens quand le ${first.lineId} arrive à ${name(first.from)}.` }); }}>Préviens-moi</button>}
+                      : <button className="btn grow" onClick={() => alertMe(o)}>Préviens-moi</button>}
                 </div>
                 <div className="row" style={{ gap: 8 }}>
                   <button className={`btn sm grow ${wakeOn(o) ? '' : 'ghost'}`} onClick={() => toggleWake(o)}>

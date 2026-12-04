@@ -1,4 +1,5 @@
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { BottomNav, ReconnectDot, Toast } from './components/ui.jsx';
 import { useApp } from './lib/store.jsx';
 import Intro from './screens/Intro.jsx';
@@ -9,6 +10,7 @@ import Carte from './screens/Carte.jsx';
 import Lignes from './screens/Lignes.jsx';
 import Ligne from './screens/Ligne.jsx';
 import Itineraire from './screens/Itineraire.jsx';
+import MonTrajet from './screens/MonTrajet.jsx';
 import Trajet from './screens/Trajet.jsx';
 import Signaler from './screens/Signaler.jsx';
 import Notifs from './screens/Notifs.jsx';
@@ -19,6 +21,21 @@ const WITH_NAV = ['/', '/carte', '/lignes', '/profil'];
 export default function App() {
   const { onboarded, network, netError } = useApp();
   const loc = useLocation();
+  const navigate = useNavigate();
+  // ouvert depuis un lien (trajet partagé…) avant la présentation : on s'en souvient pour y revenir ensuite
+  if (!onboarded && !['/bienvenue', '/permission'].includes(loc.pathname) && (loc.pathname !== '/' || loc.search)) {
+    sessionStorage.setItem('gb_after_intro', loc.pathname + loc.search);
+  }
+  useEffect(() => {
+    const target = sessionStorage.getItem('gb_after_intro');
+    if (!onboarded || !target) return undefined;
+    // après le renvoi vers l'accueil de la fin de présentation, sinon c'est lui qui gagne
+    const t = setTimeout(() => {
+      sessionStorage.removeItem('gb_after_intro');
+      navigate(target, { replace: true });
+    }, 0);
+    return () => clearTimeout(t);
+  }, [onboarded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (netError) {
     return (
@@ -58,6 +75,7 @@ export default function App() {
             <Route path="/lignes" element={<Lignes />} />
             <Route path="/lignes/:id" element={<Ligne />} />
             <Route path="/itineraire" element={<Itineraire />} />
+            <Route path="/mon-trajet" element={<MonTrajet />} />
             <Route path="/trajet" element={<Trajet />} />
             <Route path="/signaler" element={<Signaler />} />
             <Route path="/notifications" element={<Notifs />} />

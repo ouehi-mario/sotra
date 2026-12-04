@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useApp } from '../lib/store.jsx';
 
 // Icônes au trait (SVG)
@@ -102,14 +102,18 @@ export function Header({ title, back, right }) {
 
 export function Toast() {
   const { toast, setToast } = useApp();
+  const navigate = useNavigate();
+  const loc = useLocation();
   if (!toast) return null;
+  const go = toast.to && loc.pathname + loc.search !== toast.to;
   return (
-    <div className="toast" role="status" onClick={() => setToast(null)}>
+    <div className="toast" role="status" style={go ? { cursor: 'pointer' } : undefined} onClick={() => { setToast(null); if (go) navigate(toast.to); }}>
       <Icon name="bell" size={20} />
-      <div>
+      <div className="grow">
         <strong>{toast.title}</strong>
         <div>{toast.body}</div>
       </div>
+      {go && <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Voir ›</span>}
     </div>
   );
 }

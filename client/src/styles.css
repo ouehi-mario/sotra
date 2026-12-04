@@ -266,3 +266,17 @@ select.input { appearance: auto; }
 .badgeeta .eta.live { color: var(--green); }
 .badgeeta + .morebtn, .badgelink + .morebtn { align-self: flex-start; }
 .quickchip.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+
+/* trajet partagé sur la carte : où monter, où changer, où descendre */
+.legmk { position: relative; }
+.legmk .dot { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 9px; background: #fff; border: 5px solid var(--c); box-sizing: border-box; }
+.legmk .name { position: absolute; left: 0; top: -40px; transform: translateX(-50%); white-space: nowrap; background: var(--c); color: #fff; font: 700 12px/1 Inter, sans-serif; padding: 5px 8px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.sharedtrip { margin-top: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+
+/* « Mon trajet » : les arrêts d'un bus */
+.stoplist { list-style: none; margin: 0; padding: 0 0 0 4px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.stoplist li { display: flex; align-items: center; gap: 8px; position: relative; color: var(--muted); }
+.stoplist li.on { color: var(--ink); }
+.stoplist .dot { width: 10px; height: 10px; border-radius: 5px; border: 2px solid var(--muted); background: #fff; flex-shrink: 0; }
+.stoplist li.on .dot { border-color: var(--ink); background: var(--ink); }
+.linkbtn { border: none; background: none; padding: 0; color: var(--accent-text); font-weight: 600; font-size: 14px; cursor: pointer; text-decoration: underline; }

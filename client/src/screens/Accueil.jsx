@@ -6,6 +6,8 @@ import { api } from '../lib/api.js';
 import { distance, fmtDist, fmtMin } from '../lib/geo.js';
 import { refName } from '../lib/places.js';
 import { recentDestinations, recentTrips } from '../lib/recent.js';
+import { useNextBus } from '../lib/plan.js';
+import { whenLabel } from '../lib/when.js';
 import { useApp } from '../lib/store.jsx';
 import FavoriteEditor from './FavoriteEditor.jsx';
 
@@ -51,7 +53,7 @@ function useNearbyEtas(stops) {
 }
 
 export default function Accueil() {
-  const { user, favorites, network, location, reports, watched, notifications, trip, busAlert, setBusAlert, setToast } = useApp();
+  const { user, favorites, network, location, reports, watched, notifications, trip, busAlert, setBusAlert, setToast, plan } = useApp();
   const navigate = useNavigate();
   const times = useFavoriteTimes(favorites);
   const [editing, setEditing] = useState(null); // null | 'new' | favori
@@ -137,6 +139,8 @@ export default function Accueil() {
               <LiveDot /> Trajet en cours dans le {trip.lineId} : touche pour voir
             </Link>
           )}
+
+          {plan && <PlanCard plan={plan} />}
 
           <form className="card col tripsearch" style={{ gap: 10 }} onSubmit={(e) => { e.preventDefault(); go(); }}>
             <PlaceInput id="home-from" label="Je suis à" value={fromRef} onChange={setFrom} myPosition placeholder="Ma position, un quartier, un arrêt…"
@@ -268,6 +272,34 @@ export default function Accueil() {
       </div>
       {editing && <FavoriteEditor fav={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
     </div>
+  );
+}
+
+/** « Mon trajet » : le trajet choisi, son prochain bus, et un geste pour y aller (Je monte, alertes). */
+function PlanCard({ plan }) {
+  const { network, busAlert, wakeAlert } = useApp();
+  const first = plan.legs[0];
+  const later = Boolean(plan.at && plan.at - Date.now() > 10 * 60_000);
+  const bus = useNextBus(first.from, first.lineId, first.dir, !later);
+  const name = (id) => network.stopsById.get(id)?.name || id;
+  const alert = busAlert && plan.legs.some((l) => l.lineId === busAlert.lineId && l.from === busAlert.stopId);
+  const wake = wakeAlert && plan.legs.some((l) => l.to === wakeAlert.stopId);
+  return (
+    <Link to="/mon-trajet" className="card col" style={{ gap: 8, color: 'var(--ink)', border: '2px solid var(--ink)' }}>
+      <div className="row" style={{ gap: 8 }}>
+        <span className="tag" style={{ background: 'var(--ink)', color: '#fff' }}>Mon trajet</span>
+        <div className="row grow" style={{ gap: 4 }}>{plan.legs.map((l, k) => <LineBadge key={k} id={l.lineId} size="sm" />)}</div>
+        {alert && <span aria-label="Alerte activée">🔔</span>}
+        {wake && <span aria-label="Réveil activé">⏰</span>}
+      </div>
+      <div style={{ fontWeight: 600, fontSize: 15 }}>{plan.fromName} → {plan.toName}</div>
+      <div className="small">
+        {later ? `Départ ${whenLabel(plan.at)}` : bus === undefined ? 'Je cherche ton bus…'
+          : bus ? <>Le {first.lineId} arrive à {name(first.from)} dans <strong style={{ color: 'var(--ink)' }}>{fmtMin(bus.etaSec)}</strong>{bus.estimated ? ' (estimé)' : ' (en direct)'}</>
+            : `Aucun ${first.lineId} repéré pour le moment`}
+        {' · '}<strong style={{ color: 'var(--accent-text)' }}>Ouvrir ›</strong>
+      </div>
+    </Link>
   );
 }
 

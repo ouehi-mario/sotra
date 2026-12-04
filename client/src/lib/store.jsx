@@ -3,6 +3,7 @@ import { io } from 'socket.io-client';
 import { api } from './api.js';
 import { distance, makePolyline, pointAt, project } from './geo.js';
 import { buildSearchIndex } from './places.js';
+import { planExpired } from './plan.js';
 
 const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
@@ -224,25 +225,28 @@ export function AppProvider({ children }) {
   const seen = useRef(new Set(load('gb_notif_keys', [])));
   const onboardedRef = useRef(onboarded);
   onboardedRef.current = onboarded;
-  const notify = useCallback((type, title, body, key) => {
+  const notify = useCallback((type, title, body, key, url) => {
     if (!onboardedRef.current) return;
     if (key) {
       if (seen.current.has(key)) return;
       seen.current.add(key);
       store('gb_notif_keys', [...seen.current].slice(-200));
     }
-    const item = { id: `${Date.now()}${Math.random()}`, type, title, body, at: Date.now() };
+    const item = { id: `${Date.now()}${Math.random()}`, type, title, body, at: Date.now(), url };
     setNotifications((list) => {
       const next = [item, ...list].slice(0, 30);
       store('gb_notifs', next);
       return next;
     });
-    setToast({ title, body });
+    setToast({ title, body, to: url });
     if ('vibrate' in navigator) navigator.vibrate?.(type === 'wake' ? [300, 150, 300, 150, 300] : 150);
     if ('Notification' in window && Notification.permission === 'granted') {
       navigator.serviceWorker?.getRegistration().then((reg) => {
-        if (reg) reg.showNotification(title, { body, icon: '/icons/icon-192.png', tag: key || item.id });
-        else new Notification(title, { body, icon: '/icons/icon-192.png' });
+        if (reg) reg.showNotification(title, { body, icon: '/icons/icon-192.png', tag: key || item.id, data: { url: url || '/' } });
+        else {
+          const n = new Notification(title, { body, icon: '/icons/icon-192.png' });
+          if (url) n.onclick = () => { window.focus(); window.location.assign(url); };
+        }
       }).catch(() => {});
     }
   }, []);
@@ -318,6 +322,16 @@ export function AppProvider({ children }) {
     return () => clearInterval(t);
   }, [network, favorites, settings.notif.bus, settings.alertAt, notify]);
 
+  // « Mon trajet » : l'itinéraire choisi (avec ses arrêts), gardé 12 h pour ne pas le rechercher
+  const [plan, setPlan] = useState(() => { const p = load('gb_plan', null); return planExpired(p) ? null : p; });
+  useEffect(() => { store('gb_plan', plan); }, [plan]);
+  const planRef = useRef(plan);
+  planRef.current = plan;
+  // une alerte sur un arrêt de « Mon trajet » mène à « Mon trajet » ; sinon à la carte
+  const alertUrl = (lineId, stopId) => (planRef.current?.legs.some((l) => l.lineId === lineId && (l.from === stopId || l.to === stopId))
+    ? '/mon-trajet'
+    : `/carte?line=${encodeURIComponent(lineId)}&stop=${encodeURIComponent(stopId)}`);
+
   // « Préviens-moi quand il arrive » : une alerte unique pour un bus attendu à un arrêt
   const [busAlert, setBusAlert] = useState(() => load('gb_bus_alert', null)); // { lineId, dir, stopId, at }
   useEffect(() => { store('gb_bus_alert', busAlert); }, [busAlert]);
@@ -326,10 +340,10 @@ export function AppProvider({ children }) {
     if (Date.now() - busAlert.at > 2 * 3600_000) { setBusAlert(null); return undefined; } // oubliée après 2 h
     const check = async () => {
       const arr = await api.arrivals(busAlert.stopId).catch(() => []);
-      const hit = arr.find((a) => a.lineId === busAlert.lineId && a.dir === busAlert.dir && (a.etaSec <= 120 || a.stopsAway <= 1));
+      const hit = arr.find((a) => a.lineId === busAlert.lineId && a.dir === busAlert.dir && (a.etaSec <= 120 || (!a.scheduled && a.stopsAway <= 1)));
       if (!hit) return;
       const stop = network.stopsById.get(busAlert.stopId)?.name || 'ton arrêt';
-      notify('bus', `Le ${hit.lineId} arrive !`, `Il est ${hit.stopsAway <= 1 ? 'tout près' : `à ${hit.stopsAway} arrêts`} de ${stop} : arrivée dans ${Math.max(1, Math.round(hit.etaSec / 60))} min. Quand tu es dedans, touche « Je suis dans ce bus ».`, `alert:${hit.vehicleId}`);
+      notify('bus', `Le ${hit.lineId} arrive !`, `${hit.scheduled ? `Départ prévu bientôt vers ${stop}` : `Il est ${hit.stopsAway <= 1 ? 'tout près' : `à ${hit.stopsAway} arrêts`} de ${stop}`} : arrivée dans ${Math.max(1, Math.round(hit.etaSec / 60))} min. Touche ici, puis « Je monte » quand tu es dedans.`, `alert:${hit.vehicleId}`, alertUrl(hit.lineId, busAlert.stopId));
       setBusAlert(null);
     };
     check();
@@ -351,7 +365,7 @@ export function AppProvider({ children }) {
     // un arrêt avant (à 150 m de l'arrêt précédent), sinon au plus tard à 400 m de l'arrêt
     const prev = wakeAlert.prevStopId && network.stopsById.get(wakeAlert.prevStopId);
     if (d > 400 && !(prev && distance(location, prev) < 150)) return;
-    notify('wake', 'Réveille-toi, ton arrêt arrive !', `Prochain arrêt : ${stop.name}. Prépare-toi à descendre.`, `wakealert:${wakeAlert.stopId}:${wakeAlert.at}`);
+    notify('wake', 'Réveille-toi, ton arrêt arrive !', `Prochain arrêt : ${stop.name}. Prépare-toi à descendre.`, `wakealert:${wakeAlert.stopId}:${wakeAlert.at}`, alertUrl(wakeAlert.lineId, wakeAlert.stopId));
     setWakeAlert(null);
   }, [network, wakeAlert, location, notify]);
 
@@ -467,7 +481,7 @@ export function AppProvider({ children }) {
     uid, network, netError, vehicles, reports, connected, user, refreshUser, favorites, saveFavorites, updateProfile,
     onboarded, finishOnboarding, settings, setSettings, favLines, toggleFavLine,
     location, locStatus, trip, tripInfo, startTrip, endTrip, updateTrip,
-    notifications, notify, toast, setToast, setNotifications, watched, busAlert, setBusAlert, wakeAlert, setWakeAlert
+    notifications, notify, toast, setToast, setNotifications, watched, busAlert, setBusAlert, wakeAlert, setWakeAlert, plan, setPlan
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -4,7 +4,7 @@ import L from 'leaflet';
 import { CircleMarker, MapContainer, Marker, Polyline, Popup, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet';
 import { Icon, LineBadge, LiveDot, REPORT_ICONS, REPORT_TINTS } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
-import { ago, distance, fmtMin, norm } from '../lib/geo.js';
+import { ago, distance, fmtMin, norm, pointAt } from '../lib/geo.js';
 import { canBoard } from '../lib/board.js';
 import { stopIndex, useApp } from '../lib/store.jsx';
 
@@ -65,6 +65,17 @@ function FlyTo({ target }) {
   return null;
 }
 
+/** Trajet partagé : la carte cadre seulement les morceaux de lignes du trajet. */
+function FitPoints({ pts, bottom }) {
+  const map = useMap();
+  useEffect(() => {
+    if (pts?.length) map.fitBounds(L.latLngBounds(pts.map((p) => [p.lat, p.lng])), { paddingTopLeft: [70, 190], paddingBottomRight: [70, bottom + 24], maxZoom: 16, animate: true });
+  }, [pts, map]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+const legIcon = (text, color) => L.divIcon({ className: '', html: `<div class="legmk" style="--c:${color}"><span class="dot"></span><span class="name">${esc(text)}</span></div>`, iconSize: [0, 0], iconAnchor: [0, 0] });
+
 /** Ligne choisie : la carte montre tout son tracé (en laissant la place du panneau du bas). */
 function FitLine({ line, bottom, skip }) {
   const map = useMap();
@@ -83,6 +94,24 @@ export default function Carte() {
   const [filter, setFilter] = useState(params.get('line') || 'all');
   useEffect(() => { const l = params.get('line'); if (l && network.linesById.has(l)) setFilter(l); }, [params, network]);
   const fitLine = network.linesById.get(filter) || null;
+
+  // Trajet partagé (lien WhatsApp) : ?trajet=ligne:sens:montée:descente[,…]
+  const shared = useMemo(() => {
+    const raw = params.get('trajet');
+    if (!raw) return null;
+    const legs = raw.split(',').map((x) => {
+      const [lineId, dir, from, to] = x.split(':');
+      const g = network.geoms.get(`${lineId}:${dir}`);
+      const i = g ? g.stopIds.indexOf(from) : -1;
+      const j = g ? g.stopIds.indexOf(to, i + 1) : -1;
+      if (i < 0 || j < 0) return null;
+      const a = g.stopProgress[i], b = g.stopProgress[j];
+      const pts = [pointAt(g.poly, a), ...g.poly.pts.filter((_, k) => g.poly.cum[k] > a && g.poly.cum[k] < b), pointAt(g.poly, b)];
+      return { lineId, dir: Number(dir), from: network.stopsById.get(from), to: network.stopsById.get(to), pts, color: network.linesById.get(lineId)?.color || '#17181A' };
+    });
+    return legs.length && legs.every(Boolean) ? legs : null;
+  }, [params, network]);
+  const sharedPts = useMemo(() => shared?.flatMap((l) => l.pts) || null, [shared]);
   const [query, setQuery] = useState('');
   const [selectedBus, setSelectedBus] = useState(null);
   const [flyTarget, setFlyTarget] = useState(null);
@@ -196,7 +225,8 @@ export default function Carte() {
           <TrackView onChange={onView} />
           <FlyTo target={flyTarget} />
           {/* ligne + arrêt (depuis un itinéraire) : tout le tracé, avec l'épingle de l'arrêt où monter */}
-          <FitLine line={fitLine} bottom={sheetH} />
+          <FitLine line={fitLine} bottom={sheetH} skip={Boolean(shared)} />
+          {shared && <FitPoints pts={sharedPts} bottom={sheetH} />}
           {visibleLines.flatMap((l) => (filter === 'all' ? l.directions.slice(0, 1) : l.directions).map((d) => (
             <Polyline key={`${l.id}:${d.dir}`} positions={d.shape} pathOptions={filter === 'all' ? { color: l.color, weight: 3, opacity: 0.45 } : { color: l.color, weight: 5, opacity: 0.8 }} />
           )))}
@@ -220,6 +250,13 @@ export default function Carte() {
               </Popup>
             </Marker>
           ))}
+          {/* trajet partagé : par-dessus tout le reste, avec où monter et où descendre */}
+          {shared?.map((l, k) => <Polyline key={`sh${k}`} positions={l.pts.map((p) => [p.lat, p.lng])} pathOptions={{ color: '#fff', weight: 11, opacity: 0.9 }} />)}
+          {shared?.map((l, k) => <Polyline key={`sl${k}`} positions={l.pts.map((p) => [p.lat, p.lng])} pathOptions={{ color: l.color, weight: 7, opacity: 1 }} />)}
+          {shared?.map((l, k) => (
+            <Marker key={`sm${k}`} position={[l.from.lat, l.from.lng]} zIndexOffset={950} icon={legIcon(`${k ? 'Change' : 'Monte'} ici · ${l.lineId}`, l.color)} />
+          ))}
+          {shared && <Marker position={[shared[shared.length - 1].to.lat, shared[shared.length - 1].to.lng]} zIndexOffset={950} icon={legIcon('Descends ici', '#17181A')} />}
           {location && <Marker position={[location.lat, location.lng]} icon={meIcon} zIndexOffset={1000} />}
           {focusStop && (
             <Marker position={[focusStop.lat, focusStop.lng]} icon={stopIcon(focusStop)} zIndexOffset={900} />
@@ -233,6 +270,15 @@ export default function Carte() {
             <input value={query} onChange={(e) => typeQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && results[0]) { e.preventDefault(); pick(results[0]); } }} enterKeyHint="search" placeholder="Une ligne, un arrêt, une commune…" />
             {query && <button className="iconbtn" style={{ width: 32, height: 32 }} aria-label="Effacer" onClick={() => setQuery('')}><Icon name="close" size={16} /></button>}
           </label>
+          {shared && !query && (
+            <div className="card row sharedtrip" style={{ gap: 8, padding: '10px 12px' }}>
+              <div className="row" style={{ gap: 4 }}>{shared.map((l, k) => <LineBadge key={k} id={l.lineId} size="sm" />)}</div>
+              <div className="grow small" style={{ color: 'var(--ink)' }}>
+                Trajet partagé : de <strong>{shared[0].from.name}</strong> à <strong>{shared[shared.length - 1].to.name}</strong>
+              </div>
+              <button className="iconbtn" style={{ width: 32, height: 32 }} aria-label="Fermer le trajet partagé" onClick={() => { const p = new URLSearchParams(params); p.delete('trajet'); setParams(p, { replace: true }); }}><Icon name="close" size={16} /></button>
+            </div>
+          )}
           {results.length > 0 && (
             <div className="results">
               {results.map((r) => r.kind === 'line'
