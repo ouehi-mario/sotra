@@ -50,7 +50,10 @@ export const fmtMin = (sec) => (sec == null ? '—' : sec < 60 ? '< 1 min' : `${
 export const fmtDist = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
 export const ago = (ts) => {
   const m = Math.round((Date.now() - ts) / 60000);
-  return m < 1 ? "à l'instant" : `il y a ${m} min`;
+  if (m < 1) return "à l'instant";
+  if (m < 60) return `il y a ${m} min`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `il y a ${h} h` : `il y a ${Math.round(h / 24)} j`;
 };
 export const clock = (ts) => new Date(ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }).replace(':', ' h ');
 

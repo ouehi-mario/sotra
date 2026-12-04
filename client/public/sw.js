@@ -36,7 +36,8 @@ self.addEventListener('fetch', (e) => {
 // Clic sur une notification : ouvre l'app
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = e.notification.data?.url || '/';
+  const data = e.notification.data || {};
+  const url = (e.action && data.actions?.[e.action]) || data.url || '/';
   e.waitUntil(self.clients.matchAll({ type: 'window' }).then((list) => {
     const c = list[0];
     if (!c) return self.clients.openWindow(url);

@@ -213,7 +213,11 @@ function servedAt(st) {
 function cleanOptions(all) {
   const hasShortHop = (o) => o.legs.length > 1 && o.legs.some((l) => l.stops <= 1);
   const pool = all.some((o) => !hasShortHop(o)) ? all.filter((o) => !hasShortHop(o)) : all;
-  pool.sort((x, y) => x.legs.length - y.legs.length || x.rideSec - y.rideSec);
+  // un bus direct avec une longue marche ne passe devant que s'il n'est pas beaucoup plus lent
+  const fastest = Math.min(...pool.map((o) => o.rideSec));
+  const longWalk = (o) => (o.legs[0].walkM || 0) > WALK_MAX_M || (o.walkEndM || 0) > WALK_MAX_M;
+  const rank = (o) => (o.legs.length === 1 && longWalk(o) && o.rideSec > fastest + 600 ? 2 : o.legs.length);
+  pool.sort((x, y) => rank(x) - rank(y) || x.rideSec - y.rideSec);
   const byPath = new Map();
   const out = [];
   for (const o of pool) {
@@ -449,10 +453,12 @@ const WALK_MS = 1.2; // m/s, environ 4 km/h
 const WALK_MAX_M = 400;
 const TRANSFER_SEC = 5 * 60;
 const nearStations = new Map(); // station -> [{ st, m }]
+const stationPos = new Map(); // station -> { lat, lng }
 {
   const pos = [];
   const seenSt = new Set();
   for (const s of STOPS) if (!seenSt.has(stationOf(s.id))) seenSt.add(stationOf(s.id)) && pos.push({ st: stationOf(s.id), lat: s.lat, lng: s.lng });
+  for (const p of pos) stationPos.set(p.st, p);
   pos.sort((a, b) => a.lat - b.lat);
   for (let a = 0; a < pos.length; a++) {
     for (let b = a + 1; b < pos.length && pos[b].lat - pos[a].lat < 0.004; b++) {
@@ -464,6 +470,44 @@ const nearStations = new Map(); // station -> [{ st, m }]
       }
     }
   }
+}
+
+/**
+ * Un seul bus, quitte à marcher jusqu'à ~1,2 km : depuis une station proche du départ,
+ * ou jusqu'à l'arrivée depuis une station proche. Le meilleur par ligne et par sens.
+ */
+const DIRECT_WALK_M = 1200;
+function walkToDirect(fromSt, toSt, factor) {
+  const a = stopsById.get(fromSt), b = stopsById.get(toSt);
+  const bestBy = new Map();
+  const keep = (o) => {
+    const k = `${o.legs[0].lineId}:${o.legs[0].dir}`;
+    if (!bestBy.has(k) || bestBy.get(k).rideSec > o.rideSec) bestBy.set(k, o);
+  };
+  for (const [st, s] of stationPos) {
+    if (st === fromSt || st === toSt) continue;
+    // à pied jusqu'à un arrêt d'où un bus va directement à l'arrivée
+    const mA = distance(a, s);
+    if (mA <= DIRECT_WALK_M) {
+      for (const { g, i } of stationIndex.get(st) || []) {
+        const j = g.stopIds.findIndex((id, x) => x > i && stationOf(id) === toSt);
+        if (j < 0) continue;
+        const l = { ...leg(g, i, j, factor), walkM: Math.round(mA) };
+        keep({ legs: [l], rideSec: Math.round(l.rideSec + mA / WALK_MS + 60), fare: linesById.get(g.lineId).fare });
+      }
+    }
+  }
+  // un bus direct qui passe près de l'arrivée, puis à pied
+  for (const { g, i } of stationIndex.get(fromSt) || []) {
+    for (let k = i + 1; k < g.stopIds.length; k++) {
+      const st = stationOf(g.stopIds[k]);
+      const mB = distance(stopsById.get(st), b);
+      if (st === toSt || mB > DIRECT_WALK_M) continue;
+      const l = leg(g, i, k, factor);
+      keep({ legs: [l], rideSec: Math.round(l.rideSec + mB / WALK_MS + 60), fare: linesById.get(g.lineId).fare, walkEndM: Math.round(mB) });
+    }
+  }
+  return [...bestBy.values()].sort((x, y) => x.rideSec - y.rideSec).slice(0, 3);
 }
 
 /**
@@ -556,18 +600,28 @@ export function itineraries(fromId, toId, factor = () => 1, deep = true) {
       }
     }
   }
+  // Pas de bus direct ici : un bus direct en marchant un peu plus (jusqu'à ~1,2 km), au départ ou à l'arrivée
+  if (options.length && options.every((o) => o.legs.length > 1)) {
+    const best = Math.min(...options.map((o) => o.rideSec));
+    options.push(...walkToDirect(fromSt, toSt, factor).filter((o) => o.rideSec <= best * 1.3 + 600));
+  }
   // Rien de direct ni avec une correspondance sur place : on autorise quelques minutes de
   // marche entre arrêts proches et jusqu'à deux correspondances.
   if (options.length === 0 && deep) options.push(...roundSearch(fromSt, toSt, factor));
   options.sort((a, b) => a.rideSec - b.rideSec);
   // une seule option par suite de lignes (la plus rapide)
   const seen = new Set();
-  return options.filter((o) => {
+  const uniq = options.filter((o) => {
     const k = o.legs.map((l) => `${l.lineId}:${l.dir}`).join('>');
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
-  }).slice(0, MAX_OPTIONS);
+  });
+  const top = uniq.slice(0, MAX_OPTIONS);
+  // un bus sans correspondance (même avec un peu de marche) garde toujours une place
+  const direct = uniq.find((o) => o.legs.length === 1);
+  if (direct && !top.includes(direct) && top.length === MAX_OPTIONS) top[MAX_OPTIONS - 1] = direct;
+  return top;
 }
 
 // ---------------------------------------------------------------------------

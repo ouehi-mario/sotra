@@ -382,8 +382,10 @@ export function arrivals(stopId, vehicles = computeVehicles()) {
       const factor = speedFactor(line.id);
       const before = out.length;
       for (const v of vehicles) {
-        if (v.lineId !== line.id || v.dir !== dir || v.progress > sp - 20) continue;
-        const base = travelSec(g, v.progress, sp, factor);
+        if (v.lineId !== line.id || v.dir !== dir || v.progress > sp + 60) continue;
+        // à l'arrêt : de 20 m avant à 60 m après (il charge encore des passagers)
+        const atStop = v.progress > sp - 20;
+        const base = atStop ? 0 : travelSec(g, v.progress, sp, factor);
         const adj = v.estimated ? base : base * ((g.speed * factor) / v.speed);
         out.push({
           vehicleId: v.id,
@@ -393,8 +395,9 @@ export function arrivals(stopId, vehicles = computeVehicles()) {
           estimated: v.estimated,
           riders: v.riders,
           occupancy: v.occupancy,
-          stopsAway: g.stopProgress.filter((p) => p > v.progress + 20 && p <= sp).length,
-          etaSec: Math.round(adj)
+          stopsAway: atStop ? 0 : g.stopProgress.filter((p) => p > v.progress + 20 && p <= sp).length,
+          etaSec: Math.round(adj),
+          ...(atStop ? { atStop: true } : {})
         });
       }
       // Aucun bus en route vers cet arrêt : prochain départ prévu au terminus

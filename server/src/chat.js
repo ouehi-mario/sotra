@@ -25,7 +25,7 @@ const stopWhere = (id) => {
 // prix inconnu : on n'en parle pas (les tarifs ne sont pas dans OpenStreetMap)
 const price = (fare) => (fare ? `, ${fare} F` : '');
 /** « le prochain 81 est à 3 arrêts, il arrive dans 6 min » */
-const busWhen = (a) => a.atTime ? `passe vers ${hhmm(a.atTime)} (horaire prévu, estimé : pas en direct)` : `${a.stopsAway && !a.scheduled ? `à ${a.stopsAway} arrêt${a.stopsAway > 1 ? 's' : ''}, ` : ''}arrive dans ${mins(a.etaSec)} min (${a.estimated ? (a.scheduled ? 'premier départ prévu' : "estimé d'après les horaires") : `en direct, vu par ${a.riders} passager(s)`})`;
+const busWhen = (a) => a.atStop ? 'est à l\'arrêt en ce moment' : a.atTime ? `passe vers ${hhmm(a.atTime)} (horaire prévu, estimé : pas en direct)` : `${a.stopsAway && !a.scheduled ? `à ${a.stopsAway} arrêt${a.stopsAway > 1 ? 's' : ''}, ` : ''}arrive dans ${mins(a.etaSec)} min (${a.estimated ? (a.scheduled ? 'premier départ prévu' : "estimé d'après les horaires") : `en direct, vu par ${a.riders} passager(s)`})`;
 
 /** D'où vient la position de l'utilisateur, en clair (démo ou GPS, et sa précision). */
 function positionNote(location) {

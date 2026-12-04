@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Header, Icon, Toggle } from '../components/ui.jsx';
 import { ago } from '../lib/geo.js';
 import { useApp } from '../lib/store.jsx';
@@ -21,6 +22,7 @@ const SETTINGS = [
 
 export default function Notifs() {
   const { notifications, setNotifications, settings, setSettings, notify } = useApp();
+  const navigate = useNavigate();
   const [perm, setPerm] = useState(() => ('Notification' in window ? Notification.permission : 'unsupported'));
 
   useEffect(() => {
@@ -53,8 +55,10 @@ export default function Notifs() {
             {notifications.length === 0 && <div className="card empty">Aucune alerte pour le moment.</div>}
             {notifications.slice(0, 10).map((n) => {
               const k = KINDS[n.type] || KINDS.bus;
+              // « Je monte » n'a de sens que si l'alerte est récente (20 min)
+              const acts = (n.actions || []).filter((a) => !a.fresh || Date.now() - n.at < 20 * 60_000);
               return (
-                <div key={n.id} className="card row" style={{ alignItems: 'flex-start', padding: '10px 14px' }}>
+                <div key={n.id} className="card row" role={n.url ? 'link' : undefined} style={{ alignItems: 'flex-start', padding: '10px 14px', cursor: n.url ? 'pointer' : undefined }} onClick={() => n.url && navigate(n.url)}>
                   <span style={{ minWidth: 38, height: 38, borderRadius: 19, background: k.tint, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name={k.icon} size={18} /></span>
                   <div className="grow">
                     <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
@@ -62,6 +66,12 @@ export default function Notifs() {
                       <span className="small">{ago(n.at)}</span>
                     </div>
                     <div style={{ fontSize: 13, color: 'var(--muted2)', lineHeight: 1.4, marginTop: 2 }}>{n.body}</div>
+                    {acts.length > 0 && (
+                      <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                        {acts.map((a, i) => <button key={a.to} className={`btn sm ${i ? 'ghost' : ''}`} onClick={(e) => { e.stopPropagation(); navigate(a.to); }}>{a.label}</button>)}
+                      </div>
+                    )}
+                    {!acts.length && n.url && <div className="small" style={{ marginTop: 4, fontWeight: 600, color: 'var(--accent-text)' }}>Voir ›</div>}
                   </div>
                 </div>
               );

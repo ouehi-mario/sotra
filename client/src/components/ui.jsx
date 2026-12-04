@@ -106,14 +106,25 @@ export function Toast() {
   const loc = useLocation();
   if (!toast) return null;
   const go = toast.to && loc.pathname + loc.search !== toast.to;
+  const acts = toast.actions || [];
+  const open = (to) => { setToast(null); navigate(to); };
   return (
-    <div className="toast" role="status" style={go ? { cursor: 'pointer' } : undefined} onClick={() => { setToast(null); if (go) navigate(toast.to); }}>
-      <Icon name="bell" size={20} />
-      <div className="grow">
-        <strong>{toast.title}</strong>
-        <div>{toast.body}</div>
+    <div className="toast col" role="status" style={{ alignItems: 'stretch', gap: 8, cursor: go ? 'pointer' : undefined }} onClick={() => (go && !acts.length ? open(toast.to) : setToast(null))}>
+      <div className="row" style={{ gap: 10 }}>
+        <Icon name="bell" size={20} />
+        <div className="grow">
+          <strong>{toast.title}</strong>
+          <div>{toast.body}</div>
+        </div>
+        {go && !acts.length && <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Voir ›</span>}
       </div>
-      {go && <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Voir ›</span>}
+      {acts.length > 0 && (
+        <div className="row" style={{ gap: 8 }}>
+          {acts.map((a, i) => (
+            <button key={a.to} className={`btn sm grow ${i ? 'ghost' : ''}`} style={i ? { background: 'rgba(255,255,255,.12)', color: '#fff', borderColor: 'rgba(255,255,255,.4)' } : { background: 'var(--accent)', color: '#fff' }} onClick={(e) => { e.stopPropagation(); open(a.to); }}>{a.label}</button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
