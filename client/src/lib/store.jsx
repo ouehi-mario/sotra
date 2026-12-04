@@ -353,7 +353,7 @@ export function AppProvider({ children }) {
       const acts = busActions(busAlert.lineId, busAlert.dir, busAlert.stopId);
       const here = mine.find((a) => a.atStop || (!a.scheduled && a.etaSec <= 45));
       if (here) {
-        notify('bus', `Le ${here.lineId} est là !`, `Il est à ${stop} en ce moment. Monte, puis touche « Je monte ».`, `alert:here:${here.vehicleId}`, alertUrl(here.lineId, busAlert.stopId), acts);
+        notify('bus', `Le ${here.lineId} est là !`, `Il est à ${stop} en ce moment${here.departSec > 60 ? ` (départ dans ${fmtMin(here.departSec)})` : ''}. Monte, puis touche « Je monte ».`, `alert:here:${here.vehicleId}`, alertUrl(here.lineId, busAlert.stopId), acts);
         setBusAlert(null);
         return;
       }

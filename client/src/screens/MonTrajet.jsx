@@ -6,6 +6,7 @@ import { fmtFare, fmtMin } from '../lib/geo.js';
 import { altList } from '../lib/places.js';
 import { around, legStops, prevStopOf, shareTrip, tripPath, useNextBus } from '../lib/plan.js';
 import { useApp } from '../lib/store.jsx';
+import BusTrack from '../components/BusTrack.jsx';
 import { whenLabel } from '../lib/when.js';
 
 /**
@@ -92,6 +93,21 @@ function LegCard({ leg: l, k, total, later, planned }) {
   const inBus = trip && trip.lineId === l.lineId && trip.dir === l.dir;
   const board = !later && canBoard(location, { bus: bus && vehicles.find((v) => v.id === bus.vehicleId), stop: network.stopsById.get(l.from), etaSec: bus?.etaSec });
   const alertOn = busAlert && busAlert.lineId === l.lineId && busAlert.dir === l.dir && busAlert.stopId === l.from;
+  const line = network.linesById.get(l.lineId);
+  // où est le bus attendu : les arrêts entre lui et mon arrêt (les 5 derniers au plus)
+  const veh = bus && vehicles.find((v) => v.id === bus.vehicleId);
+  const g = network.geoms.get(`${l.lineId}:${l.dir}`);
+  const approach = (() => {
+    if (!veh || !g || inBus) return null;
+    const fromIdx = g.stopIds.indexOf(l.from);
+    if (fromIdx < 0) return null;
+    const all = g.stopIds.map((id, i) => ({ id, i, prog: g.stopProgress[i] }));
+    const behind = all.filter((s) => s.i <= fromIdx && s.prog >= veh.progress - 30);
+    const prev = all.filter((s) => s.prog < veh.progress - 30).pop();
+    const list = [...(prev ? [prev] : []), ...behind];
+    const shown = list.length > 6 ? [...list.slice(0, 2), { gap: list.length - 5, id: 'gap', prog: list[2].prog }, ...list.slice(-3)] : list;
+    return { busProg: veh.progress, stops: shown };
+  })();
   const alertMe = () => {
     setBusAlert({ lineId: l.lineId, dir: l.dir, stopId: l.from, at: Date.now() });
     setToast({ title: 'Alerte activée', body: `Je te préviens quand le ${l.lineId} arrive à ${name(l.from)}.` });
@@ -116,6 +132,15 @@ function LegCard({ leg: l, k, total, later, planned }) {
                 : `Aucun ${l.lineId} repéré pour le moment.`}
         </span>
       </div>
+
+      {!later && approach && (
+        <div className="col" style={{ gap: 6 }}>
+          <div className="label">Le {l.lineId} arrive</div>
+          <BusTrack network={network} color={line?.color || 'var(--ink)'} busProg={approach.busProg} stops={approach.stops}
+            strong={(s) => s.id === l.from} label={(s) => (s.id === l.from ? 'tu montes ici' : null)}
+            right={(s) => (s.id === l.from && bus ? (bus.atStop ? 'il est là' : fmtMin(bus.etaSec)) : null)} />
+        </div>
+      )}
 
       {!later && (inBus
         ? <Link to="/trajet" className="btn block">Tu es dans le {l.lineId} · voir le trajet</Link>

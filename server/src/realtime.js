@@ -342,6 +342,17 @@ export function computeVehicles(now = Date.now()) {
         vehicles.push(makeVehicle(g, line, { id: `est-${g.lineId}-${g.dir}-${dep}`, progress, speed: effSpeed, riders: 0, estimated: true, updatedAt: now }, now));
       }
     }
+    // Le bus qui attend au terminus avant de repartir (il ne disparaît pas en arrivant) :
+    // visible jusqu'à 10 min avant son départ, avec le même identifiant qu'une fois parti
+    const nextDep = lastDeparture(line, g.dir, now) + line.headwayMin * 60_000;
+    const waitMs = nextDep - now;
+    if (waitMs > 0 && waitMs <= Math.min(line.headwayMin * 60_000, 10 * 60_000) && inService(line, nextDep) && !livePos.some((lp) => lp < 300)) {
+      vehicles.push({
+        ...makeVehicle(g, line, { id: `est-${g.lineId}-${g.dir}-${nextDep}`, progress: 0, speed: 0, riders: 0, estimated: true, updatedAt: now }, now),
+        waiting: true,
+        departAt: nextDep
+      });
+    }
   }
   return vehicles;
 }
@@ -385,8 +396,10 @@ export function arrivals(stopId, vehicles = computeVehicles()) {
         if (v.lineId !== line.id || v.dir !== dir || v.progress > sp + 60) continue;
         // à l'arrêt : de 20 m avant à 60 m après (il charge encore des passagers)
         const atStop = v.progress > sp - 20;
-        const base = atStop ? 0 : travelSec(g, v.progress, sp, factor);
-        const adj = v.estimated ? base : base * ((g.speed * factor) / v.speed);
+        // bus qui attend au terminus : il part à departAt
+        const waitSec = v.waiting ? Math.max(0, (v.departAt - Date.now()) / 1000) : 0;
+        const base = atStop ? 0 : travelSec(g, v.progress, sp, factor) + waitSec;
+        const adj = v.estimated || !v.speed ? base : base * ((g.speed * factor) / v.speed);
         out.push({
           vehicleId: v.id,
           lineId: line.id,
@@ -397,7 +410,8 @@ export function arrivals(stopId, vehicles = computeVehicles()) {
           occupancy: v.occupancy,
           stopsAway: atStop ? 0 : g.stopProgress.filter((p) => p > v.progress + 20 && p <= sp).length,
           etaSec: Math.round(adj),
-          ...(atStop ? { atStop: true } : {})
+          ...(atStop ? { atStop: true } : {}),
+          ...(v.waiting ? { departSec: Math.round(waitSec) } : {})
         });
       }
       // Aucun bus en route vers cet arrêt : prochain départ prévu au terminus

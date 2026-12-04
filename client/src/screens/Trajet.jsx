@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Header, Icon, LineBadge, Toggle } from '../components/ui.jsx';
+import { Header, Icon, LineBadge, REPORT_ICONS, REPORT_TINTS, Toggle } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
 import { atPlace, canBoard } from '../lib/board.js';
-import { clock, distance, fmtMin } from '../lib/geo.js';
+import { ago, clock, distance, fmtMin } from '../lib/geo.js';
 import { useApp } from '../lib/store.jsx';
+import BusTrack from '../components/BusTrack.jsx';
 
 export default function Trajet() {
   const { trip } = useApp();
@@ -133,6 +134,26 @@ function TripLive() {
   const destName = network.stopsById.get(trip.destId)?.name;
   const remaining = tripInfo?.remaining || [];
   const ctrl = reports.find((r) => r.type === 'controleur' && remaining.some((s) => s.id === r.stopId));
+  const [allStops, setAllStops] = useState(false);
+  // Signalements sur la route : chacun rattaché à l'arrêt à venir le plus proche (à 300 m au plus).
+  // « Bus plein / places libres » ne concernent que les bus de cette ligne.
+  const reportsAt = useMemo(() => {
+    const at = new Map();
+    for (const r of reports) {
+      if ((r.type === 'plein' || r.type === 'libre') && r.lineId !== line.id) continue;
+      let best = null, bestD = 300;
+      for (const s of remaining) {
+        const st = network.stopsById.get(s.id);
+        const d = r.stopId && network.stopsById.get(r.stopId)?.station === st.station ? 0 : distance(r, st);
+        if (d < bestD) { best = s.id; bestD = d; }
+      }
+      if (best) at.set(best, [...(at.get(best) || []), r]);
+    }
+    return at;
+  }, [reports, remaining, network, line.id]);
+  const flagged = remaining.filter((s) => reportsAt.has(s.id)).length;
+  // le dernier arrêt passé, pour voir le bus entre deux arrêts
+  const lastPassed = tripInfo ? g.stopIds.map((id, i) => ({ id, i, prog: g.stopProgress[i] })).filter((s) => s.prog <= tripInfo.progress + 30).pop() : null;
   const speed = tripInfo && tripInfo.etaSec > 0 ? Math.max(1, ((g.stopProgress[tripInfo.destIdx] - tripInfo.progress) / tripInfo.etaSec)) : 5;
 
   const stop = async () => {
@@ -191,26 +212,33 @@ function TripLive() {
           )}
 
           <div className="col">
-            <div className="label" style={{ paddingBottom: 8 }}>Prochains arrêts</div>
+            <div className="label" style={{ paddingBottom: 8 }}>Prochains arrêts{flagged ? ` · ${flagged} avec signalement${flagged > 1 ? 's' : ''}` : ''}</div>
             {remaining.length === 0 && <div className="small">Tu es arrivé.</div>}
-            <div className="tl">
-              {remaining.slice(0, 6).map((s, i, arr) => {
-                const me = s.id === trip.destId;
-                const eta = tripInfo ? (s.prog - tripInfo.progress) / speed : null;
-                return (
-                  <div key={s.id} className="tl-item" style={{ minHeight: 42 }}>
-                    <div className="tl-rail">
-                      <div className="node" style={{ width: 14, height: 14, marginTop: 3, borderColor: me ? 'var(--blue)' : line.color }} />
-                      <div className="rail" style={{ flex: 1, background: i === arr.length - 1 ? 'transparent' : line.color }} />
-                    </div>
-                    <div className="row grow" style={{ justifyContent: 'space-between', alignItems: 'flex-start', paddingBottom: 8, fontWeight: me ? 700 : 500 }}>
-                      <span>{network.stopsById.get(s.id).name}</span>
-                      <span className="small" style={{ fontWeight: 500, fontSize: 13 }}>{fmtMin(eta)}</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            {tripInfo && (
+              <BusTrack
+                network={network}
+                color={line.color}
+                busProg={tripInfo.progress}
+                busText="Ton bus"
+                stops={[
+                  ...(lastPassed ? [lastPassed] : []),
+                  ...(allStops ? remaining : remaining.filter((x, k) => k < 6 || reportsAt.has(x.id) || x.id === trip.destId))
+                ]}
+                strong={(s) => s.id === trip.destId}
+                label={(s) => (s.id === trip.destId ? 'tu descends' : null)}
+                right={(s) => fmtMin((s.prog - tripInfo.progress) / speed)}
+                below={(s) => (reportsAt.get(s.id) || []).map((r) => (
+                  <span key={r.id} className="reppill" style={{ background: REPORT_TINTS[r.type] }}>
+                    <Icon name={REPORT_ICONS[r.type]} size={14} /> {r.label}{r.detail ? ` · ${r.detail}` : ''} <span className="small">· {ago(r.createdAt)}{r.confirms ? ` · confirmé ${r.confirms}×` : ''}</span>
+                  </span>
+                ))}
+              />
+            )}
+            {!allStops && remaining.length > 6 && (
+              <button type="button" className="linkbtn" style={{ alignSelf: 'flex-start' }} onClick={() => setAllStops(true)}>
+                Voir tous les arrêts ({remaining.length})
+              </button>
+            )}
           </div>
 
           {ctrl && (

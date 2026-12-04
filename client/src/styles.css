@@ -286,3 +286,13 @@ select.input { appearance: auto; }
 .tl-item.pickable:active .tl-body { background: var(--accent-soft); border-radius: 10px; }
 .tl-item.dim { opacity: .4; }
 .pickhint { align-self: flex-start; margin-top: 4px; padding: 4px 10px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; }
+
+/* Trajet en cours : signalement sous un arrêt */
+.reppill { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--ink); }
+
+/* Suivre le bus d'arrêt en arrêt */
+.bustrack .tl-item.passed { opacity: .5; }
+.bustrack .busnow { min-height: 34px; }
+.bustrack .busdot { width: 26px; height: 26px; border-radius: 13px; display: flex; align-items: center; justify-content: center; margin-left: -6px; box-shadow: 0 0 0 4px rgba(232,89,12,.18); animation: buspulse 1.6s ease-in-out infinite; }
+.bustrack .busnowtext { font-weight: 700; font-size: 14px; color: var(--accent-text); padding: 4px 0 8px; }
+@keyframes buspulse { 50% { box-shadow: 0 0 0 8px rgba(232,89,12,.08); } }

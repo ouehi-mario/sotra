@@ -314,7 +314,7 @@ export default function Carte() {
                 </div>
                 <button className="iconbtn" aria-label="Fermer" onClick={() => setSelectedBus(null)}><Icon name="close" size={18} /></button>
               </div>
-              <div className="small" style={{ fontSize: 13 }}>Prochain arrêt : <strong style={{ color: 'var(--ink)' }}>{bus.nextStopName || 'terminus'}</strong>{bus.occupancy && ` · ${bus.occupancy === 'plein' ? 'bus plein' : 'places libres'}`}</div>
+              <div className="small" style={{ fontSize: 13 }}>{bus.waiting ? <>Au terminus · <strong style={{ color: 'var(--ink)' }}>départ dans {fmtMin(Math.max(0, (bus.departAt - Date.now()) / 1000))}</strong> · </> : null}Prochain arrêt : <strong style={{ color: 'var(--ink)' }}>{bus.nextStopName || 'terminus'}</strong>{bus.occupancy && ` · ${bus.occupancy === 'plein' ? 'bus plein' : 'places libres'}`}</div>
               <div className="row" style={{ gap: 8 }}>
                 <Link to={`/lignes/${bus.lineId}?dir=${bus.dir}`} className="btn ghost grow">Voir les arrêts</Link>
                 {busBoard.ok
@@ -334,8 +334,9 @@ export default function Carte() {
                   </div>
                 </div>
                 <div style={{ textAlign: 'right' }}>
-                  <div className="big" style={{ color: 'var(--accent-text)' }}>{fmtMin(top.etaSec)}</div>
-                  <div className="small">à ton arrêt</div>
+                  {top.atStop
+                    ? <><div className="big" style={{ color: 'var(--accent-text)', fontSize: 20 }}>À l'arrêt</div><div className="small">{top.departSec > 60 ? `départ dans ${fmtMin(top.departSec)}` : 'il est là'}</div></>
+                    : <><div className="big" style={{ color: 'var(--accent-text)' }}>{fmtMin(top.etaSec)}</div><div className="small">à ton arrêt</div></>}
                 </div>
               </div>
               {ctrlAhead && (
