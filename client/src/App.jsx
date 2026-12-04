@@ -1,5 +1,5 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { BottomNav, Toast } from './components/ui.jsx';
+import { BottomNav, ReconnectDot, Toast } from './components/ui.jsx';
 import { useApp } from './lib/store.jsx';
 import Intro from './screens/Intro.jsx';
 import Permission from './screens/Permission.jsx';
@@ -17,7 +17,7 @@ import Profil from './screens/Profil.jsx';
 const WITH_NAV = ['/', '/carte', '/lignes', '/profil'];
 
 export default function App() {
-  const { onboarded, network, netError, connected } = useApp();
+  const { onboarded, network, netError } = useApp();
   const loc = useLocation();
 
   if (netError) {
@@ -41,7 +41,7 @@ export default function App() {
 
   return (
     <div className="app">
-      {!connected && <div className="offline">Connexion au temps réel perdue… nouvel essai en cours</div>}
+      <ReconnectDot />
       <Toast />
       <Routes>
         {!onboarded ? (

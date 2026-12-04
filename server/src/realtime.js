@@ -300,6 +300,7 @@ export function computeVehicles(now = Date.now()) {
   const vehicles = [];
   for (const g of allGeometries()) {
     const line = linesById.get(g.lineId);
+    if (line.suspended) continue; // ligne suspendue : aucun bus
     const factor = speedFactor(g.lineId);
     const live = [...riders.values()]
       .filter((r) => r.lineId === g.lineId && r.dir === g.dir && r.t && now - r.t < RIDER_TIMEOUT_MS && r.offset < MAX_OFFSET_M)
@@ -372,6 +373,7 @@ function makeVehicle(g, line, v, now) {
 export function arrivals(stopId, vehicles = computeVehicles()) {
   const out = [];
   for (const line of LINES) {
+    if (line.suspended) continue;
     for (const { dir } of line.directions) {
       const g = geom(line.id, dir);
       const idx = indexInGeom(g, stopId); // cet arrêt ou celui d'en face (même station)

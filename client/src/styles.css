@@ -213,3 +213,41 @@ select.input { appearance: auto; }
 .admin-table td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
 .minibar { display: block; height: 8px; min-width: 2px; border-radius: 4px; background: var(--accent); opacity: 0.75; }
 .admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+
+/* Champs départ / arrivée : bouton ✕ pour effacer */
+.inputwrap { position: relative; display: flex; align-items: center; }
+.inputwrap .input { padding-right: 44px; }
+.inputwrap .lead { position: absolute; left: 12px; color: var(--muted); }
+.clearbtn { position: absolute; right: 6px; width: 36px; height: 36px; border: none; border-radius: 18px; background: transparent; color: var(--muted); display: flex; align-items: center; justify-content: center; }
+.clearbtn:hover { background: var(--line); }
+.placeinput .results button .grow { font-weight: 500; }
+.tag { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 10px; background: var(--green-soft, #D6EFE3); color: var(--green, #0F7B53); }
+
+/* Assistant : recherche, écoute, envoi désactivé, annulation */
+.bubble.searching { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.bubble.err { border-color: #F2B8B5; background: #FFF6F5; }
+.caret { display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: -2px; background: var(--muted); animation: blink 1s infinite; }
+.roundbtn:disabled { background: var(--line2); cursor: default; }
+.chip:disabled { opacity: .5; }
+.spin { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: turn .8s linear infinite; }
+.spin.light { width: 20px; height: 20px; color: #fff; }
+@keyframes turn { to { transform: rotate(360deg); } }
+.listenbar, .undobar { display: flex; align-items: center; gap: 10px; margin: 0 16px 8px; padding: 8px 8px 8px 14px; border-radius: 14px; font-size: 14px; font-weight: 600; }
+.listenbar { background: #FDECEA; color: #B42318; }
+.undobar { background: var(--ink); color: #fff; }
+.undobar .btn { background: #fff; color: var(--ink); }
+.pulse { width: 12px; height: 12px; border-radius: 6px; background: #C62828; animation: ping 1.2s infinite; flex-shrink: 0; }
+@keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(198,40,40,.6); } 100% { box-shadow: 0 0 0 12px rgba(198,40,40,0); } }
+
+/* Temps réel coupé : petite pastille discrète */
+.reconnect { position: absolute; top: calc(8px + env(safe-area-inset-top)); right: 8px; z-index: 2000; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 12px; background: rgba(23,24,26,.75); color: #fff; font-size: 11px; pointer-events: none; }
+.reconnect .spin { width: 10px; height: 10px; }
+
+/* Récompenses : comment gagner des points */
+.howpoints { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); font-size: 13px; line-height: 1.4; }
+.howpoints strong { color: var(--accent-text); display: inline-block; min-width: 30px; }
+
+/* Arrêts près de toi : chaque numéro de ligne se touche */
+.badgelink { display: inline-flex; padding: 4px 0; border-radius: 8px; }
+.badgelink:active .badge { transform: scale(.94); }
+.morebtn { border: 1px solid var(--line2); background: var(--card); border-radius: 10px; padding: 3px 8px; font-size: 12px; font-weight: 600; color: var(--muted); }

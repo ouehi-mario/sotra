@@ -49,12 +49,15 @@ export default function Ligne() {
           <LineBadge line={line} size="lg" />
           <div className="grow">
             <div style={{ font: "700 19px 'Space Grotesk', sans-serif" }}>{line.name}</div>
-            <div className="small" style={{ marginTop: 2 }}>{line.directions[dir].stopIds.length} arrêts · {status ? `${status.vehicles} bus (${status.live} en direct)` : '…'} · {fmtFare(line.fare)}{line.headwayKnown ? '' : ' · horaires estimés'}</div>
+            <div className="small" style={{ marginTop: 2 }}>{line.directions[dir].stopIds.length} arrêts · {status ? `${status.vehicles} bus (${status.live} en direct)` : '…'}{line.fare ? ` · ${fmtFare(line.fare)}` : ''}{line.headwayKnown ? '' : ' · horaires estimés'}</div>
           </div>
           <button className="iconbtn" aria-label={fav ? 'Retirer des favoris' : 'Ajouter aux favoris'} aria-pressed={fav} onClick={() => toggleFavLine(line.id)}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill={fav ? '#E8590C' : 'none'} stroke={fav ? '#E8590C' : '#17181A'} strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9L12 3z" /></svg>
           </button>
         </div>
+        {line.suspended && (
+          <div className="banner warn"><Icon name="alert" size={18} /><span><strong>Ligne suspendue</strong>{line.suspended.since ? ` depuis le ${new Date(`${line.suspended.since}T12:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}` : ''} : {line.suspended.reason}. Elle n'est proposée dans aucun itinéraire.</span></div>
+        )}
         <div className="seg" style={{ gridTemplateColumns: `repeat(${line.directions.length}, 1fr)` }}>
           {line.directions.map((d) => (
             <button key={d.dir} className={d.dir === dir ? 'on' : ''} onClick={() => setParams({ dir: String(d.dir), ...(params.get('stop') ? { stop: params.get('stop') } : {}) })}>

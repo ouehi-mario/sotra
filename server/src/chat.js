@@ -3,11 +3,12 @@
 // répondre de façon naturelle. Sans clé ou si le modèle ne répond pas, une réponse
 // simple est construite à partir des mêmes faits : le chat marche toujours.
 import {
-  directionLabel, findCommunesInText, findLinesInText, findStopsInText, placeItineraries,
-  linesAtStop, linesById, linesInCommune, nearestStops, norm, prepare, stationOf, stationsInPlace, stopsById
+  directionLabel, findCommunesInText, findLinesInText, findStopsInText,
+  linesAtStop, linesById, linesInCommune, nearestStops, norm, operatorName, prepare, stationOf, stationsInPlace, stopsById
 } from './network.js';
 import { distance } from './geo.js';
-import { arrivals, computeVehicles, lineStatus, publicReports, speedFactor } from './realtime.js';
+import { planTrip } from './plan.js';
+import { arrivals, computeVehicles, lineStatus, publicReports } from './realtime.js';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODELS = 'google/gemma-4-31b-it:free,nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free';
@@ -20,7 +21,10 @@ const stopWhere = (id) => {
   const s = stopsById.get(id);
   return s ? `${s.name}${s.commune ? ` (${s.commune})` : ''}` : id;
 };
-const price = (fare) => (fare ? `${fare} F` : 'tarif non renseigné');
+// prix inconnu : on n'en parle pas (les tarifs ne sont pas dans OpenStreetMap)
+const price = (fare) => (fare ? `, ${fare} F` : '');
+/** « le prochain 81 est à 3 arrêts, il arrive dans 6 min » */
+const busWhen = (a) => `${a.stopsAway && !a.scheduled ? `à ${a.stopsAway} arrêt${a.stopsAway > 1 ? 's' : ''}, ` : ''}arrive dans ${mins(a.etaSec)} min (${a.estimated ? (a.scheduled ? 'premier départ prévu' : "estimé d'après les horaires") : `en direct, vu par ${a.riders} passager(s)`})`;
 
 /** D'où vient la position de l'utilisateur, en clair (démo ou GPS, et sa précision). */
 function positionNote(location) {
@@ -32,6 +36,9 @@ function positionNote(location) {
     return { label: `position GPS approximative (à ${(location.accuracy / 1000).toFixed(1).replace('.', ',')} km près)`, warn: true,
       fact: `Attention : la position GPS est imprécise (à environ ${Math.round(location.accuracy)} m près, souvent le cas sur un ordinateur). Dis-le à l'utilisateur : les distances peuvent être fausses.` };
   }
+  if (location?.accuracy > 100) {
+    return { label: `ta position (approximative, à ${Math.round(location.accuracy / 10) * 10} m près)`, warn: false, fact: null };
+  }
   return { label: 'ta position GPS', warn: false, fact: null };
 }
 
@@ -42,7 +49,15 @@ export function buildFacts(text, location) {
   const t = prepare(text).trim(); // texte normalisé, fautes de frappe corrigées
   const vehicles = computeVehicles();
   let stops = findStopsInText(text);
-  const lines = findLinesInText(text);
+  // ligne suspendue (travaux, grève…) : on le dit, et on ne s'en sert pour rien d'autre
+  const asked = findLinesInText(text);
+  for (const l of asked.filter((x) => x.suspended)) {
+    const since = l.suspended.since
+      ? ` depuis le ${new Date(`${l.suspended.since}T12:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}`
+      : '';
+    facts.push(`La ligne ${l.id} est SUSPENDUE${since} (${l.suspended.reason}) : elle ne roule pas en ce moment. Dis-le clairement et ne la propose jamais ; propose plutôt un itinéraire ou les autres lignes.`);
+  }
+  const lines = asked.filter((l) => !l.suspended);
   const communes = findCommunesInText(text);
   const near = location && Number.isFinite(location.lat) ? nearestStops(location.lat, location.lng, 3) : null;
 
@@ -167,19 +182,14 @@ export function buildFacts(text, location) {
       const at = (s) => t.indexOf(norm(s.place || s.name));
       if (at(from) >= 0 && at(from) < dep && at(to) > dep) [from, to] = [to, from];
     }
-    const opts = placeItineraries(from, to, speedFactor);
-    if (opts.length) {
-      const enriched = opts.map((o) => {
-        const first = o.legs[0];
-        const next = arrivals(first.from, vehicles).find((a) => a.lineId === first.lineId && a.dir === first.dir);
-        return { ...o, nextBus: next || null };
-      });
-      card = { type: 'itinerary', from: enriched[0].legs[0].from, to: enriched[0].legs[enriched[0].legs.length - 1].to, options: enriched };
-      enriched.forEach((o, i) => {
+    const plan = planTrip(from, to, vehicles);
+    if (plan?.options.length) {
+      card = { type: 'itinerary', ...plan };
+      plan.options.forEach((o, i) => {
         const legs = o.legs.map((l) => `${l.walkM ? `marcher ${l.walkM} m jusqu'à ${stopWhere(l.from)}, puis ` : ''}ligne ${l.lineId} direction ${l.direction}, de ${stopWhere(l.from)} à ${stopWhere(l.to)} (${l.stops} arrêts)`).join(', puis correspondance, ')
           + (o.walkEndM ? `, puis marcher ${o.walkEndM} m jusqu'à l'arrivée` : '');
-        const nb = o.nextBus ? `prochain bus à ${stopName(o.legs[0].from)} dans ${mins(o.nextBus.etaSec)} min (${o.nextBus.estimated ? 'estimé d\'après les horaires' : `en direct, vu par ${o.nextBus.riders} passager(s)`}${o.nextBus.occupancy === 'plein' ? ', signalé plein' : o.nextBus.occupancy === 'libre' ? ', places libres signalées' : ''})` : 'pas de bus repéré pour le moment';
-        facts.push(`Option ${i + 1} : ${legs}. Trajet environ ${mins(o.rideSec)} min, ${price(o.fare)}. ${nb}.`);
+        const nb = o.nextBus ? `le prochain ${o.legs[0].lineId} pour ${stopName(o.legs[0].from)} : ${busWhen(o.nextBus)}${o.nextBus.occupancy === 'plein' ? ', signalé plein' : o.nextBus.occupancy === 'libre' ? ', places libres signalées' : ''}` : 'pas de bus repéré pour le moment';
+        facts.push(`${i === 0 ? "Option 1 (MEILLEURE, c'est celle affichée sur la carte sous ta réponse : décris-la en premier)" : `Option ${i + 1} (autre possibilité)`} : ${legs}. Trajet environ ${mins(o.rideSec)} min${price(o.fare)}. ${nb}.`);
       });
     } else {
       facts.push(`Aucun trajet trouvé de ${from.place || from.name} à ${to.place || to.name}, même avec deux correspondances.`);
@@ -194,7 +204,7 @@ export function buildFacts(text, location) {
       parts.push(`Vers ${directionLabel(line.id, dir)} : ${vs.length ? desc : 'aucun bus repéré'}.`);
       if (dir === 0) card = { type: 'line', lineId: line.id, dir, status: st };
     }
-    facts.push(`Ligne ${line.id} (${line.network}, ${line.name}), ${price(line.fare)}, un bus toutes les ${line.headwayMin} min ${line.headwayKnown ? 'environ' : '(estimation, fréquence réelle inconnue)'}. Arrêts vers ${directionLabel(line.id, 0)} : ${line.directions[0].stopIds.map(stopName).join(' → ')}.`);
+    facts.push(`Ligne ${line.id} (${operatorName(line.network)}, ${line.name})${price(line.fare)}, un bus toutes les ${line.headwayMin} min ${line.headwayKnown ? 'environ' : '(estimation, fréquence réelle inconnue)'}. Arrêts vers ${directionLabel(line.id, 0)} : ${line.directions[0].stopIds.map(stopName).join(' → ')}.`);
     facts.push(...parts);
   } else if (communes.length && (stops.length === 0 || stops[0].place)) {
     // « Lignes à Cocody », « bus pour Angré ? » : un lieu (commune ou quartier), pas un arrêt précis
@@ -226,7 +236,7 @@ export function buildFacts(text, location) {
 
 /** Résumé court du réseau (la liste complète des lignes serait trop longue pour le modèle). */
 function networkSummary() {
-  return `${linesById.size} lignes de bus SOTRA (monbus, Wibus, Navette, Express), d'après OpenStreetMap. Les prix ne sont connus que s'ils figurent dans les faits.`;
+  return `${linesById.size} lignes de bus de la SOTRA (bus, Wibus, Navette, Express), d'après OpenStreetMap. Les prix ne sont connus que s'ils figurent dans les faits : sinon n'en parle pas.`;
 }
 
 function fallbackAnswer(facts, card) {
@@ -234,7 +244,7 @@ function fallbackAnswer(facts, card) {
     const o = card.options[0];
     const legs = o.legs.map((l, i) => `${l.walkM ? `${i ? 'Ensuite, marche' : 'Marche'} ${l.walkM} m jusqu'à ${stopName(l.from)}. ` : ''}${i && !l.walkM ? 'Ensuite, prends' : 'Prends'} le ${l.lineId} à ${stopName(l.from)} (direction ${l.direction}) et descends à ${stopName(l.to)}.`).join(' ');
     const nb = o.nextBus;
-    const when = nb ? ` Le prochain passe dans ${mins(nb.etaSec)} min${nb.estimated ? ' (estimé)' : ' (en direct)'}.` : '';
+    const when = nb ? ` Le prochain ${o.legs[0].lineId} ${nb.stopsAway && !nb.scheduled ? `est à ${nb.stopsAway} arrêt${nb.stopsAway > 1 ? 's' : ''} de ${stopName(o.legs[0].from)}, il ` : ''}arrive dans ${mins(nb.etaSec)} min${nb.estimated ? ' (estimé)' : ' (en direct)'}.` : '';
     return `${legs}${o.walkEndM ? ` Puis marche ${o.walkEndM} m.` : ''}${when} Trajet d'environ ${mins(o.rideSec)} min${o.fare ? ` pour ${o.fare} F` : ''}.`;
   }
   if (!facts.length) {
@@ -244,9 +254,99 @@ function fallbackAnswer(facts, card) {
 }
 
 /**
- * @param {{role:string,content:string}[]} messages historique (le dernier = question)
+ * Le texte du modèle doit parler du trajet affiché sur la carte : sinon on garde la réponse
+ * construite à partir des faits (jamais de carte qui contredit le texte).
  */
-export async function answer(messages, location) {
+const lineNum = (id) => Number.parseInt(id, 10);
+export function consistent(reply, card) {
+  if (card?.type !== 'itinerary') return true;
+  const known = new Set([...linesById.keys()].map(lineNum));
+  const said = [...String(reply).matchAll(/(?<![\d,.])(\d{1,3})(?![\d,.]|\s*(?:min|mn|arr[eê]t|f\b|fcfa|francs?|m\b|km|h\b|heures?|passag|%|fois|personnes?|s\b))/gi)]
+    .map((m) => Number(m[1])).filter((n) => known.has(n));
+  if (!said.length) return false;
+  const best = new Set(card.options[0].legs.map((l) => lineNum(l.lineId)));
+  const any = new Set(card.options.flatMap((o) => o.legs.map((l) => lineNum(l.lineId))));
+  return best.has(said[0]) && said.every((n) => any.has(n));
+}
+
+const FIRST_WORD_MS = 12_000; // sans premier mot du modèle après 12 s : réponse sans IA (l'app coupe à 15 s)
+
+/** Appelle le modèle ; en flux si onDelta est fourni. Renvoie le texte, ou null si le modèle ne répond pas. */
+async function callModel(system, history, { onDelta, signal } = {}) {
+  const ctrl = new AbortController();
+  const stop = () => ctrl.abort();
+  signal?.addEventListener('abort', stop);
+  let firstTimer = setTimeout(stop, FIRST_WORD_MS);
+  const totalTimer = setTimeout(stop, 40_000);
+  let text = '';
+  try {
+    const res = await fetch(OPENROUTER_URL, {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: {
+        Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': process.env.PUBLIC_URL || 'http://localhost:3001',
+        'X-Title': 'GbeBus'
+      },
+      body: JSON.stringify({
+        // Plusieurs modèles : OpenRouter essaie le suivant si un modèle gratuit est saturé (au plus 3).
+        models: MODELS,
+        messages: [{ role: 'system', content: system }, ...history],
+        temperature: 0.3,
+        max_tokens: 700, // marge : certains modèles gratuits « réfléchissent » avant de répondre
+        stream: Boolean(onDelta)
+      })
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      console.warn('[chat] OpenRouter indisponible :', res.status, data?.error?.message || '');
+      return null;
+    }
+    if (!onDelta) {
+      const data = await res.json().catch(() => ({}));
+      return data?.choices?.[0]?.message?.content?.trim() || null;
+    }
+    // flux SSE : « data: {choices:[{delta:{content}}]} », terminé par « data: [DONE] »
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line.startsWith('data:')) continue; // lignes « : OPENROUTER PROCESSING »
+        const d = line.slice(5).trim();
+        if (d === '[DONE]') continue;
+        let piece = '';
+        try { piece = JSON.parse(d)?.choices?.[0]?.delta?.content || ''; } catch { /* morceau illisible */ }
+        if (!piece) continue;
+        if (!text) { clearTimeout(firstTimer); firstTimer = null; }
+        text += piece;
+        onDelta(piece);
+      }
+    }
+    return text.trim() || null;
+  } catch (e) {
+    if (text.trim()) return text.trim(); // coupé en route : on garde ce qui est écrit
+    console.warn('[chat] OpenRouter :', ctrl.signal.aborted ? 'pas de réponse à temps' : e.message);
+    return null;
+  } finally {
+    clearTimeout(firstTimer);
+    clearTimeout(totalTimer);
+    signal?.removeEventListener('abort', stop);
+  }
+}
+
+/**
+ * @param {{role:string,content:string}[]} messages historique (le dernier = question)
+ * @param {{ onDelta?: (text:string) => void, signal?: AbortSignal }} [opts] onDelta : texte au fur et à mesure
+ */
+export async function answer(messages, location, opts = {}) {
   const history = (Array.isArray(messages) ? messages : [])
     .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
     .slice(-8)
@@ -255,14 +355,15 @@ export async function answer(messages, location) {
   if (!last) return { reply: fallbackAnswer([], null), card: null, source: 'local' };
 
   const { facts, card } = buildFacts(last.content, location);
-  const key = process.env.OPENROUTER_API_KEY;
-  if (!key) return { reply: fallbackAnswer(facts, card), card, source: 'local' };
+  if (!process.env.OPENROUTER_API_KEY) return { reply: fallbackAnswer(facts, card), card, source: 'local' };
 
   const system = [
-    "Tu es GbêBus, l'assistant des bus d'Abidjan. Tu réponds en français simple et chaleureux, tu comprends le nouchi.",
-    "Quand les faits donnent des options d'itinéraire, donne tout de suite la meilleure (ligne, arrêt où monter, arrêt où descendre, prochain bus) au lieu de demander des précisions ; tu peux ensuite proposer de préciser l'arrêt de départ.",
+    "Tu es GbêBus, l'assistant des bus d'Abidjan. Tu es chaleureux et tu comprends le nouchi.",
+    "Réponds dans la langue de la dernière question de l'utilisateur (français, anglais, nouchi…).",
+    'Parle simplement, comme un ami à l\'arrêt de bus. Exemple de bonne réponse : « Prends le **81** à **Mosquée Adjamé**. Il est à 3 arrêts, il arrive dans 6 min. Descends à **Gare Nord**. »',
+    "Quand les faits donnent des options d'itinéraire, donne tout de suite l'option 1 (ligne, arrêt où monter, arrêt où descendre, prochain bus) au lieu de demander des précisions. Ne la remplace jamais par une autre : c'est celle que l'utilisateur voit sur la carte.",
     'Réponds en 3 phrases maximum. Utilise UNIQUEMENT les faits ci-dessous et le réseau ci-dessous. Si une information manque, dis-le et propose une question.',
-    "N'invente jamais un numéro de ligne, un arrêt, un horaire ou un prix.",
+    "N'invente jamais un numéro de ligne, un arrêt, un horaire ou un prix. Ne parle pas du prix s'il n'est pas dans les faits.",
     'Écris du texte simple : pas de titres, pas de listes, pas de tableaux. Tu peux seulement mettre en **gras** un numéro de ligne ou un arrêt.',
     '',
     'RÉSEAU :',
@@ -272,38 +373,11 @@ export async function answer(messages, location) {
     facts.length ? facts.join('\n') : "Aucun fait particulier : la question ne cite pas d'arrêt, de ligne ou de commune connue."
   ].join('\n');
 
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 25_000);
-  try {
-    const res = await fetch(OPENROUTER_URL, {
-      method: 'POST',
-      signal: ctrl.signal,
-      headers: {
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': process.env.PUBLIC_URL || 'http://localhost:3001',
-        'X-Title': 'GbeBus'
-      },
-      body: JSON.stringify({
-        // Plusieurs modèles séparés par des virgules : OpenRouter essaie le suivant si un modèle
-        // gratuit est saturé ou indisponible (au plus 3).
-        models: MODELS,
-        messages: [{ role: 'system', content: system }, ...history],
-        temperature: 0.3,
-        max_tokens: 700 // marge : certains modèles gratuits « réfléchissent » avant de répondre
-      })
-    });
-    const data = await res.json().catch(() => ({}));
-    const reply = data?.choices?.[0]?.message?.content?.trim();
-    if (!res.ok || !reply) {
-      console.warn('[chat] OpenRouter indisponible :', res.status, data?.error?.message || '');
-      return { reply: fallbackAnswer(facts, card), card, source: 'local' };
-    }
-    return { reply, card, source: 'openrouter' };
-  } catch (e) {
-    console.warn('[chat] OpenRouter erreur :', e.message);
-    return { reply: fallbackAnswer(facts, card), card, source: 'local' };
-  } finally {
-    clearTimeout(timer);
+  const reply = await callModel(system, history, opts);
+  if (!reply) return { reply: fallbackAnswer(facts, card), card, source: 'local' };
+  if (!consistent(reply, card)) {
+    console.warn('[chat] réponse du modèle différente du trajet calculé : réponse sans IA');
+    return { reply: fallbackAnswer(facts, card), card, source: 'local', replaced: true };
   }
+  return { reply, card, source: 'openrouter' };
 }

@@ -11,6 +11,16 @@ try {
   tarifs = { ...tarifs, ...read('tarifs.json') };
 } catch { /* pas de fichier de tarifs : prix inconnus */ }
 
+// Lignes suspendues (travaux, grève…) : lignes-modifs.json
+let modifs = { suspendues: {} };
+try {
+  modifs = { ...modifs, ...read('lignes-modifs.json') };
+} catch { /* pas de fichier : toutes les lignes roulent */ }
+const suspensionOf = (line) => {
+  const m = modifs.suspendues?.[line.id];
+  return m ? { reason: m.raison || 'Ligne suspendue', since: m.depuis || null } : null;
+};
+
 const fareOf = (line) => {
   const v = tarifs.lignes?.[line.id] ?? tarifs.reseaux?.[line.network];
   return Number.isFinite(v) && v > 0 ? v : null;
@@ -20,6 +30,7 @@ export const STOPS = data.stops;
 export const LINES = data.lines.map((l) => ({
   ...l,
   fare: fareOf(l),
+  suspended: suspensionOf(l), // null si la ligne roule
   // tous les arrêts de la ligne, dans les deux sens (sans doublon)
   stops: [...new Set(l.directions.flatMap((d) => d.stopIds))]
 }));

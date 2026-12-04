@@ -72,6 +72,7 @@ export function indexInGeom(g, stopId, from = 0) {
 // Lignes qui passent à chaque station
 const stationIndex = new Map(); // station -> [{ g, i }]
 for (const g of geometry.values()) {
+  if (linesById.get(g.lineId)?.suspended) continue; // ligne suspendue : jamais proposée dans un trajet
   g.stopIds.forEach((id, i) => {
     const st = stationOf(id);
     stationIndex.set(st, [...(stationIndex.get(st) || []), { g, i }]);
@@ -146,6 +147,9 @@ export function stationsInPlace(name) {
  * Itinéraires entre deux arrêts, ou entre deux lieux (commune, quartier) :
  * pour un lieu, on essaie chacun de ses arrêts et on garde les meilleurs trajets.
  */
+/** Nombre de trajets proposés (écran Itinéraire et assistant). */
+const MAX_OPTIONS = 5;
+
 export function placeItineraries(from, to, factor = () => 1) {
   const froms = from.place ? stationsInPlace(from.place) : [from];
   const tos = to.place ? stationsInPlace(to.place) : [to];
@@ -159,7 +163,7 @@ export function placeItineraries(from, to, factor = () => 1) {
   return all.filter((o) => {
     const k = o.legs.map((l) => `${l.lineId}:${l.dir}`).join('>');
     return !seen.has(k) && seen.add(k);
-  }).slice(0, 3);
+  }).slice(0, MAX_OPTIONS);
 }
 
 export function linesInCommune(commune) {
@@ -296,12 +300,19 @@ function fixWord(w) {
   return w;
 }
 
+// Surnoms et abréviations que tout Abidjan comprend
+const NICKNAMES = {
+  yop: 'yopougon', yopou: 'yopougon', yopp: 'yopougon', koum: 'koumassi', treich: 'treichville', treichi: 'treichville',
+  marco: 'marcory', adjam: 'adjame', plato: 'plateau', coco: 'cocody', cocodi: 'cocody', bingue: 'bingerville',
+  bingers: 'bingerville', attiecoube: 'attecoube', attcoube: 'attecoube', portbouet: 'port bouet'
+};
+
 let lastPrepared = ['', ''];
 /** Texte normalisé, chiffres décollés des lettres et fautes de frappe corrigées (entouré d'espaces). */
 export function prepare(text) {
   if (lastPrepared[0] === text) return lastPrepared[1];
   const words = norm(text).replace(/([a-z])(\d)/g, '$1 $2').replace(/(\d)([a-z]{3,})/g, '$1 $2').split(' ');
-  const out = ` ${words.map(fixWord).join(' ')} `;
+  const out = ` ${words.map((w) => NICKNAMES[w] || fixWord(w)).join(' ')} `;
   lastPrepared = [text, out];
   return out;
 }
@@ -469,12 +480,31 @@ export function itineraries(fromId, toId, factor = () => 1, deep = true) {
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
-  }).slice(0, 3);
+  }).slice(0, MAX_OPTIONS);
 }
 
 // ---------------------------------------------------------------------------
 // Données publiques du réseau, envoyées à l'app
 // ---------------------------------------------------------------------------
+const OPERATORS = { monbus: 'SOTRA', express: 'SOTRA Express', navette: 'SOTRA Navette', wibus: 'SOTRA Wibus' };
+/** Nom de l'opérateur tel que les passagers le disent. */
+export const operatorName = (network) => OPERATORS[norm(network)] || network || 'SOTRA';
+
+/** Lieu (commune, quartier connu) ou arrêt désigné par « place:Nom » ou par l'identifiant d'un arrêt. */
+export function resolveRef(ref) {
+  const r = String(ref || '');
+  if (r.startsWith('place:')) {
+    const p = places.get(norm(r.slice(6)));
+    if (!p) return null;
+    const hub = hubOf(p);
+    return { ...hub, place: p.name, ref: `place:${p.name}` };
+  }
+  const st = stopsById.get(r);
+  return st ? { ...st, ref: st.id } : null;
+}
+/** Référence d'un arrêt ou d'un lieu trouvé dans un texte (findStopsInText). */
+export const refOf = (s) => (s.place ? `place:${s.place}` : s.id);
+
 let cachedPublic = null;
 export function publicNetwork() {
   if (cachedPublic) return cachedPublic;
@@ -484,13 +514,15 @@ export function publicNetwork() {
     generatedAt: GENERATED_AT,
     defaultStop: hub?.id,
     stops: STOPS.map(({ id, name, commune, quartier, lat, lng, station }) => ({ id, name, commune, quartier, lat, lng, station })),
+    places: [...places.values()].map((p) => ({ name: p.name, kind: p.kind, hub: hubOf(p).id, lines: linesInCommune(p.name).length })),
     lines: LINES.map((l) => ({
       id: l.id,
       ref: l.ref,
-      network: l.network,
+      network: operatorName(l.network),
       name: l.name,
       color: l.color,
       fare: l.fare,
+      suspended: l.suspended,
       headwayMin: l.headwayMin,
       headwayKnown: l.headwayKnown,
       stops: l.stops,

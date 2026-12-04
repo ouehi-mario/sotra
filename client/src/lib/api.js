@@ -24,3 +24,42 @@ export const api = {
   redeem: (body) => request('POST', '/api/rewards/redeem', body),
   chat: (body) => request('POST', '/api/chat', body)
 };
+
+/**
+ * Assistant en flux : onDelta reçoit le texte au fur et à mesure, la promesse renvoie la réponse finale
+ * ({ reply, card, source }). signal permet d'abandonner (délai dépassé, écran quitté).
+ */
+export async function chatStream(body, { onDelta, signal } = {}) {
+  const res = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify({ ...body, stream: true }),
+    signal
+  });
+  if (!res.ok || !res.body) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Erreur ${res.status}`);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let final = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const event = block.match(/^event: (.+)$/m)?.[1];
+      const data = block.match(/^data: (.+)$/m)?.[1];
+      if (!data) continue;
+      const json = JSON.parse(data);
+      if (event === 'delta') onDelta?.(json.t);
+      else if (event === 'done') final = json;
+    }
+  }
+  if (!final) throw new Error('Réponse interrompue');
+  return final;
+}

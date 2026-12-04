@@ -61,4 +61,4 @@ export const norm = (s) =>
     .replace(/[̀-ͯ]/g, '')
     .trim();
 /** Prix d'un trajet : les tarifs SOTRA ne sont pas dans OpenStreetMap, ils se règlent dans server/src/data/tarifs.json. */
-export const fmtFare = (f) => (f ? `${f} F` : 'prix ?');
+export const fmtFare = (f) => (f ? `${f} F` : ''); // prix inconnu : on n'affiche rien

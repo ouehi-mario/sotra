@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { io } from 'socket.io-client';
 import { api } from './api.js';
 import { distance, makePolyline, pointAt, project } from './geo.js';
+import { buildSearchIndex } from './places.js';
 
 const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
@@ -101,7 +102,7 @@ export function AppProvider({ children }) {
         }
         // une seule entrée par station (les arrêts de même nom des deux côtés de la route)
         const stations = n.stops.filter((s) => s.station === s.id || !stopsById.has(s.station));
-        setNetwork({ ...n, stopsById, linesById, geoms, stations });
+        setNetwork({ ...n, stopsById, linesById, geoms, stations, search: buildSearchIndex(n, stopsById) });
       })
       .catch((e) => setNetError(e.message));
   }, []);
@@ -298,6 +299,7 @@ export function AppProvider({ children }) {
     if (!network || !settings.notif.bus || favorites.length === 0) return;
     const check = async () => {
       for (const f of favorites) {
+        if (!network.stopsById.has(f.from)) continue;
         const legs = directLegs(network, f.from, f.to);
         if (!legs.length) continue;
         const arr = await api.arrivals(f.from).catch(() => []);
@@ -313,6 +315,25 @@ export function AppProvider({ children }) {
     const t = setInterval(check, 20_000);
     return () => clearInterval(t);
   }, [network, favorites, settings.notif.bus, settings.alertAt, notify]);
+
+  // « Préviens-moi quand il arrive » : une alerte unique pour un bus attendu à un arrêt
+  const [busAlert, setBusAlert] = useState(() => load('gb_bus_alert', null)); // { lineId, dir, stopId, at }
+  useEffect(() => { store('gb_bus_alert', busAlert); }, [busAlert]);
+  useEffect(() => {
+    if (!network || !busAlert) return undefined;
+    if (Date.now() - busAlert.at > 2 * 3600_000) { setBusAlert(null); return undefined; } // oubliée après 2 h
+    const check = async () => {
+      const arr = await api.arrivals(busAlert.stopId).catch(() => []);
+      const hit = arr.find((a) => a.lineId === busAlert.lineId && a.dir === busAlert.dir && (a.etaSec <= 120 || a.stopsAway <= 1));
+      if (!hit) return;
+      const stop = network.stopsById.get(busAlert.stopId)?.name || 'ton arrêt';
+      notify('bus', `Le ${hit.lineId} arrive !`, `Il est ${hit.stopsAway <= 1 ? 'tout près' : `à ${hit.stopsAway} arrêts`} de ${stop} : arrivée dans ${Math.max(1, Math.round(hit.etaSec / 60))} min. Quand tu es dedans, touche « Je suis dans ce bus ».`, `alert:${hit.vehicleId}`);
+      setBusAlert(null);
+    };
+    check();
+    const t = setInterval(check, 15_000);
+    return () => clearInterval(t);
+  }, [network, busAlert, notify]);
 
   // « Rappel de partage » : on roule vite le long d'une ligne sans partager
   const lastNudge = useRef(0);
@@ -426,7 +447,7 @@ export function AppProvider({ children }) {
     uid, network, netError, vehicles, reports, connected, user, refreshUser, favorites, saveFavorites, updateProfile,
     onboarded, finishOnboarding, settings, setSettings, favLines, toggleFavLine,
     location, locStatus, trip, tripInfo, startTrip, endTrip, updateTrip,
-    notifications, notify, toast, setToast, setNotifications, watched
+    notifications, notify, toast, setToast, setNotifications, watched, busAlert, setBusAlert
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

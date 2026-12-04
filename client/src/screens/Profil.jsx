@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Icon } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
 import { useApp } from '../lib/store.jsx';
-import { StopSelect } from './FavoriteEditor.jsx';
+import PlaceInput from '../components/PlaceInput.jsx';
 
 const BADGE_STYLE = {
   passager: { bg: '#FDE3D3', icon: 'seat' },
@@ -16,6 +16,7 @@ export default function Profil() {
   const { user, uid, refreshUser, updateProfile, settings, setSettings, network, locStatus, setToast } = useApp();
   const [rewards, setRewards] = useState([]);
   const [editing, setEditing] = useState(false);
+  const [howOpen, setHowOpen] = useState(false); // « Comment gagner des points »
   const [name, setName] = useState('');
   const [commune, setCommune] = useState('');
 
@@ -92,12 +93,28 @@ export default function Profil() {
             </div>
           </section>
 
-          <section className="card col" style={{ gap: 10 }}>
-            <div className="row" style={{ justifyContent: 'space-between' }}><h2 className="h2">Récompenses</h2><span className="small">avec tes points</span></div>
+          <section className="card col" style={{ gap: 10 }} id="recompenses">
+            <button className="row" style={{ border: 'none', background: 'none', padding: 0, textAlign: 'left', color: 'var(--ink)' }} aria-expanded={howOpen} onClick={() => setHowOpen(!howOpen)}>
+              <h2 className="h2 grow">Récompenses</h2>
+              <span className="small" style={{ color: 'var(--accent-text)', fontWeight: 600 }}>Comment gagner des points ?</span>
+              <Icon name="down" size={18} style={{ transform: howOpen ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }} />
+            </button>
+            {howOpen && (
+              <div className="howpoints">
+                <div><strong>+2</strong> par minute où tu partages la position de ton bus (touche « Je monte » dans un itinéraire ou sur la carte)</div>
+                <div><strong>+10</strong> par trajet partagé d'au moins 2 minutes</div>
+                <div><strong>+10</strong> par signalement (bus plein, bouchon, contrôleur…)</div>
+                <div><strong>+2</strong> chaque fois qu'un autre passager confirme ton signalement</div>
+                <div className="small">Touche une récompense quand tu as assez de points pour l'obtenir.</div>
+              </div>
+            )}
             {rewards.map((r) => (
               <div key={r.id} className="row">
                 <Icon name="gift" size={18} />
-                <div className="grow" style={{ fontSize: 14 }}>{r.label}</div>
+                <div className="grow" style={{ fontSize: 14 }}>
+                  {r.label}
+                  {user.points < r.cost && <div className="small">encore {(r.cost - user.points).toLocaleString('fr-FR')} points</div>}
+                </div>
                 <button className="btn sm" style={user.points >= r.cost ? { background: 'var(--accent)' } : { background: '#fff', color: 'var(--muted)', border: '1px solid var(--line2)' }} onClick={() => redeem(r)}>
                   {r.cost.toLocaleString('fr-FR')} pts
                 </button>
@@ -134,7 +151,7 @@ export default function Profil() {
                 {locStatus === 'denied' && <span className="small" style={{ color: '#B42318' }}>GPS refusé ou indisponible (le GPS demande une adresse https) : position de démo utilisée.</span>}
               </div>
               {(settings.locMode === 'demo' || locStatus === 'denied') && (
-                <StopSelect id="demo-stop" label="Position de démo : je suis à" value={settings.demoStop} onChange={(v) => v && setSettings({ demoStop: v })} />
+                <PlaceInput stopsOnly id="demo-stop" label="Position de démo : je suis à" value={settings.demoStop} onChange={(v) => v && setSettings({ demoStop: v })} />
               )}
               <hr style={{ border: 'none', borderTop: '1px solid var(--line)', margin: 0 }} />
               <Link to="/notifications" className="row" style={{ color: 'var(--ink)' }}><Icon name="bell" size={20} /><span className="grow" style={{ fontWeight: 600 }}>Notifications</span><Icon name="back" size={16} style={{ transform: 'rotate(180deg)' }} /></Link>

@@ -1,4 +1,5 @@
-import { NavLink } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, NavLink } from 'react-router-dom';
 import { useApp } from '../lib/store.jsx';
 
 // Icônes au trait (SVG)
@@ -109,6 +110,35 @@ export function Toast() {
         <strong>{toast.title}</strong>
         <div>{toast.body}</div>
       </div>
+    </div>
+  );
+}
+
+/** D'où vient la position, en clair : démo, approximative ou GPS précis. */
+export function PositionNote() {
+  const { location, settings, network } = useApp();
+  if (!location) return <>Position inconnue : autorise la localisation.</>;
+  if (location.source === 'demo') {
+    const s = network.stopsById.get(settings.demoStop || network.defaultStop);
+    return <>Position de démo{s ? ` (${s.name})` : ''}, pas ta vraie position · <Link to="/profil" style={{ textDecoration: 'underline' }}>changer</Link></>;
+  }
+  if (location.accuracy > 100) return <>Position approximative (à {location.accuracy >= 1000 ? `${(location.accuracy / 1000).toFixed(1).replace('.', ',')} km` : `${Math.round(location.accuracy / 10) * 10} m`} près)</>;
+  return <>D'après ton GPS</>;
+}
+
+/** Temps réel coupé : petite icône discrète, seulement si la coupure dure plus de 4 s. */
+export function ReconnectDot() {
+  const { connected } = useApp();
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (connected) return setShow(false);
+    const t = setTimeout(() => setShow(true), 4000);
+    return () => clearTimeout(t);
+  }, [connected]);
+  if (!show) return null;
+  return (
+    <div className="reconnect" role="status" title="Reconnexion au temps réel…">
+      <span className="spin" aria-hidden /> Reconnexion…
     </div>
   );
 }

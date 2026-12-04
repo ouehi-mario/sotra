@@ -9,10 +9,11 @@ import cors from 'cors';
 import compression from 'compression';
 import { Server } from 'socket.io';
 import { answer } from './chat.js';
-import { geom, itineraries, linesById, nearestStops, publicNetwork, stopsById } from './network.js';
+import { geom, linesById, nearestStops, publicNetwork, stopsById } from './network.js';
+import { planTrip } from './plan.js';
 import {
   arrivals, cleanReports, computeVehicles, createReport, endTrip, lineStatus, liveRiders, publicReports,
-  pauseTrip, REPORT_TYPES, setWatchers, speedFactor, startTrip, updateTripPosition, voteReport
+  pauseTrip, REPORT_TYPES, setWatchers, startTrip, updateTripPosition, voteReport
 } from './realtime.js';
 import { addPoints, getUser, publicUser, REWARDS, save } from './store.js';
 import { isBot, summary, trackChat, trackPeak, trackVisit } from './stats.js';
@@ -51,15 +52,10 @@ app.get('/api/lines/:id/status', (req, res) => {
 });
 
 app.get('/api/itinerary', (req, res) => {
-  const { from, to } = req.query;
-  if (!stopsById.has(from) || !stopsById.has(to)) return bad(res, 'Arrêts de départ et d\'arrivée requis');
-  const vehicles = computeVehicles();
-  const options = itineraries(from, to, speedFactor).map((o) => {
-    const first = o.legs[0];
-    const nextBus = arrivals(first.from, vehicles).find((a) => a.lineId === first.lineId && a.dir === first.dir) || null;
-    return { ...o, nextBus };
-  });
-  res.json({ from, to, options });
+  // un arrêt (identifiant) ou un lieu (« place:Yopougon ») de chaque côté : même calcul que l'assistant
+  const plan = planTrip(String(req.query.from || ''), String(req.query.to || ''));
+  if (!plan) return bad(res, 'Départ et arrivée requis');
+  res.json(plan);
 });
 
 app.get('/api/vehicles', (_req, res) => res.json(computeVehicles()));
@@ -155,11 +151,31 @@ app.post('/api/chat', async (req, res) => {
     demoName: typeof loc.demoName === 'string' ? loc.demoName.slice(0, 60) : null
   } : null;
   const t0 = Date.now();
-  const out = await answer(req.body?.messages, location);
   const msgs = Array.isArray(req.body?.messages) ? req.body.messages : [];
   const question = [...msgs].reverse().find((m) => m?.role === 'user')?.content;
-  trackChat({ userId: req.body?.userId, question, source: out.source, ms: Date.now() - t0 });
-  res.json(out);
+  const done = (out) => trackChat({ userId: req.body?.userId, question, source: out.source, ms: Date.now() - t0 });
+
+  if (!req.body?.stream) {
+    const out = await answer(msgs, location);
+    done(out);
+    return res.json(out);
+  }
+  // En flux (SSE) : le texte s'affiche au fur et à mesure ; la carte du trajet n'arrive qu'à la fin,
+  // avec le texte définitif (remplacé si le modèle s'est écarté du trajet calculé).
+  res.set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
+  res.flushHeaders();
+  const send = (event, data) => {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    res.flush?.(); // la compression garde sinon le texte en mémoire
+  };
+  const ctrl = new AbortController();
+  res.on('close', () => ctrl.abort()); // l'utilisateur a quitté : on arrête le modèle
+  const out = await answer(msgs, location, { onDelta: (t) => send('delta', { t }), signal: ctrl.signal });
+  done(out);
+  if (!res.writableEnded) {
+    send('done', out);
+    res.end();
+  }
 });
 
 // --- Propriétaire : indicateurs (code secret ADMIN_CODE, jamais demandé aux passagers) ---------
@@ -191,6 +207,15 @@ const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..',
 if (fs.existsSync(dist)) {
   app.use(express.static(dist));
   app.get(/^(?!\/(api|socket\.io)).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
+}
+
+// --- Réveil : sur Render, le serveur s'endort après 15 min sans visite et met ~1 min à repartir.
+// Il se visite lui-même toutes les 10 min (Render donne son adresse publique dans RENDER_EXTERNAL_URL).
+const selfUrl = process.env.KEEP_AWAKE_URL || process.env.RENDER_EXTERNAL_URL;
+if (selfUrl && process.env.KEEP_AWAKE !== '0') {
+  setInterval(() => {
+    fetch(`${selfUrl.replace(/\/$/, '')}/api/health`).catch(() => {});
+  }, 10 * 60_000).unref();
 }
 
 // --- Temps réel ----------------------------------------------------------------

@@ -64,11 +64,24 @@ function FlyTo({ target }) {
   return null;
 }
 
+/** Ligne choisie : la carte montre tout son tracé (en laissant la place du panneau du bas). */
+function FitLine({ line, bottom, skip }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!line || skip) return;
+    const pts = line.directions.flatMap((d) => d.shape);
+    if (pts.length) map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [24, 150], paddingBottomRight: [24, bottom + 24], maxZoom: 16, animate: true });
+  }, [line, map]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
 export default function Carte() {
-  const { network, vehicles, reports, location, favLines, watched, uid } = useApp();
+  const { network, vehicles, reports, location, favLines, watched, uid, busAlert, setBusAlert, setToast } = useApp();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const [filter, setFilter] = useState(params.get('line') || 'all');
+  useEffect(() => { const l = params.get('line'); if (l && network.linesById.has(l)) setFilter(l); }, [params, network]);
+  const fitLine = network.linesById.get(filter) || null;
   const [query, setQuery] = useState('');
   const [selectedBus, setSelectedBus] = useState(null);
   const [flyTarget, setFlyTarget] = useState(null);
@@ -89,7 +102,8 @@ export default function Carte() {
 
   useEffect(() => {
     const asked = params.get('stop');
-    if (asked && network.stopsById.has(asked)) {
+    // avec une ligne, c'est son tracé complet qui est cadré (FitLine) ; l'épingle de l'arrêt reste visible
+    if (asked && network.stopsById.has(asked) && !params.get('line')) {
       const s = network.stopsById.get(asked);
       setFlyTarget({ lat: s.lat, lng: s.lng, zoom: 15 });
     }
@@ -112,7 +126,7 @@ export default function Carte() {
   }, []);
 
   const visibleLines = useMemo(() => {
-    if (filter === 'all') return network.lines;
+    if (filter === 'all') return network.lines.filter((l) => !l.suspended);
     if (filter === 'fav') return network.lines.filter((l) => watched.lines.has(l.id) || favLines.includes(l.id));
     return network.lines.filter((l) => l.id === filter);
   }, [filter, network, watched, favLines]);
@@ -152,6 +166,7 @@ export default function Carte() {
     else setParams({ stop: r.s.id });
   };
 
+  const alertOn = Boolean(top && focusStop && busAlert && busAlert.lineId === top.lineId && busAlert.dir === top.dir && busAlert.stopId === focusStop.id);
   const vote = (id, still) => api.vote(id, { userId: uid, still }).catch(() => {});
   const bus = selectedBus && vehicles.find((v) => v.id === selectedBus);
   const dirLabel = (lineId, dir) => network.geoms.get(`${lineId}:${dir}`)?.label;
@@ -163,6 +178,8 @@ export default function Carte() {
           <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19} />
           <TrackView onChange={onView} />
           <FlyTo target={flyTarget} />
+          {/* ligne + arrêt (depuis un itinéraire) : tout le tracé, avec l'épingle de l'arrêt où monter */}
+          <FitLine line={fitLine} bottom={sheetH} />
           {visibleLines.flatMap((l) => (filter === 'all' ? l.directions.slice(0, 1) : l.directions).map((d) => (
             <Polyline key={`${l.id}:${d.dir}`} positions={d.shape} pathOptions={filter === 'all' ? { color: l.color, weight: 3, opacity: 0.45 } : { color: l.color, weight: 5, opacity: 0.8 }} />
           )))}
@@ -237,7 +254,9 @@ export default function Carte() {
               <div className="small" style={{ fontSize: 13 }}>Prochain arrêt : <strong style={{ color: 'var(--ink)' }}>{bus.nextStopName || 'terminus'}</strong>{bus.occupancy && ` · ${bus.occupancy === 'plein' ? 'bus plein' : 'places libres'}`}</div>
               <div className="row" style={{ gap: 8 }}>
                 <Link to={`/lignes/${bus.lineId}?dir=${bus.dir}`} className="btn ghost grow">Voir les arrêts</Link>
-                <button className="btn grow" onClick={() => navigate(`/trajet?line=${bus.lineId}&dir=${bus.dir}`)}>Je suis dans ce bus</button>
+                {location && distance(location, bus) < 200
+                  ? <button className="btn grow" onClick={() => navigate(`/trajet?line=${bus.lineId}&dir=${bus.dir}`)}>Je suis dans ce bus</button>
+                  : <span className="small grow" style={{ textAlign: 'center' }}>Tu n'es pas près de ce bus</span>}
               </div>
             </>
           ) : top && focusStop ? (
@@ -269,7 +288,11 @@ export default function Carte() {
               )}
               <div className="row" style={{ gap: 8 }}>
                 <Link to={`/lignes/${top.lineId}?dir=${top.dir}&stop=${focusStop.id}`} className="btn ghost grow">Voir les arrêts</Link>
-                <button className="btn grow" onClick={() => navigate(`/trajet?line=${top.lineId}&dir=${top.dir}`)}>Je suis dans ce bus</button>
+                {top.etaSec <= 120
+                  ? <button className="btn grow" onClick={() => navigate(`/trajet?line=${top.lineId}&dir=${top.dir}`)}>Je suis dans ce bus</button>
+                  : alertOn
+                    ? <button className="btn grow ghost" onClick={() => setBusAlert(null)}>🔔 Alerte activée · annuler</button>
+                    : <button className="btn grow" onClick={() => { setBusAlert({ lineId: top.lineId, dir: top.dir, stopId: focusStop.id, at: Date.now() }); setToast({ title: 'Alerte activée', body: `Je te préviens quand le ${top.lineId} arrive à ${focusStop.name}.` }); }}>Préviens-moi</button>}
               </div>
             </>
           ) : (

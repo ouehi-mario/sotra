@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Icon, LineBadge, LiveDot } from '../components/ui.jsx';
-import { api } from '../lib/api.js';
+import { chatStream } from '../lib/api.js';
 import { fmtFare, fmtMin } from '../lib/geo.js';
 import { useApp } from '../lib/store.jsx';
 
@@ -9,44 +9,79 @@ const WELCOME = {
   role: 'assistant',
   content: "Salut ! Je suis l'assistant GbêBus. Dis-moi où tu vas et je te trouve ton bus. Tu peux écrire ou parler, même en nouchi."
 };
+const TIMEOUT_MS = 15_000; // au-delà : message clair et bouton « Réessayer »
+
 /** Affiche le **gras** des réponses du modèle (sans HTML brut) et retire les autres marques Markdown. */
 function RichText({ text }) {
   const clean = String(text).replace(/^#{1,6}\s+/gm, '').replace(/^\s*[-*]\s+/gm, '• ');
   return clean.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <strong key={i}>{part}</strong> : part.replace(/(^|\s)\*(\S.*?\S|\S)\*(?=\s|$|[.,!?])/g, '$1$2')));
 }
 
-const SUGGESTIONS = ['Arrêt le plus proche', 'Quel bus pour aller de Siporex au Plateau ?', 'Le 81 est où ?', 'Lignes à Cocody', 'Il y a un contrôleur ?'];
+const SUGGESTIONS = ['Arrêt le plus proche', 'Quel bus pour aller de Yop au Plateau ?', 'Le 81 est où ?', 'Lignes à Cocody', 'Il y a un contrôleur ?'];
+
+const VOICE_ERRORS = {
+  'not-allowed': "Le micro est refusé. Autorise-le pour ce site (le cadenas à côté de l'adresse, puis « Micro »), puis réessaie. Tu peux aussi écrire ta question.",
+  'service-not-allowed': "Le micro est refusé. Autorise-le pour ce site (le cadenas à côté de l'adresse, puis « Micro »), puis réessaie. Tu peux aussi écrire ta question.",
+  'no-speech': "Je n'ai rien entendu. Touche le micro et parle tout de suite après.",
+  'audio-capture': 'Aucun micro trouvé sur cet appareil. Écris ta question à la place.',
+  network: "La dictée vocale a besoin d'internet. Vérifie ta connexion ou écris ta question."
+};
+
+function loadMessages() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('gb_chat'));
+    return Array.isArray(saved) && saved.length ? saved.filter((m) => !m.pending) : [WELCOME];
+  } catch {
+    return [WELCOME];
+  }
+}
 
 export default function Chat() {
   const { location, user, network, settings } = useApp();
-  const [messages, setMessages] = useState(() => {
-    try {
-      return JSON.parse(sessionStorage.getItem('gb_chat')) || [WELCOME];
-    } catch {
-      return [WELCOME];
-    }
-  });
+  const [messages, setMessages] = useState(loadMessages);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
+  const [undo, setUndo] = useState(null); // conversation effacée, récupérable 5 s
   const endRef = useRef(null);
   const recRef = useRef(null);
+  const abortRef = useRef(null);
 
   useEffect(() => {
-    sessionStorage.setItem('gb_chat', JSON.stringify(messages.slice(-30)));
+    sessionStorage.setItem('gb_chat', JSON.stringify(messages.filter((m) => !m.pending).slice(-30)));
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, busy]);
+  }, [messages]);
+  useEffect(() => () => { abortRef.current?.abort(); recRef.current?.abort?.(); }, []);
+  useEffect(() => {
+    if (!undo) return undefined;
+    const t = setTimeout(() => setUndo(null), 5000);
+    return () => clearTimeout(t);
+  }, [undo]);
 
-  const send = async (content) => {
+  const say = (content) => setMessages((m) => [...m, { role: 'assistant', content }]);
+  /** Modifie le dernier message (la réponse en cours). */
+  const updateLast = (patch) => setMessages((m) => {
+    const copy = [...m];
+    copy[copy.length - 1] = { ...copy[copy.length - 1], ...patch };
+    return copy;
+  });
+
+  const send = async (content, base = messages) => {
     const q = (content ?? text).trim();
     if (!q || busy) return;
     setText('');
-    const next = [...messages, { role: 'user', content: q }];
-    setMessages(next);
+    setUndo(null);
+    const next = [...base, { role: 'user', content: q }];
+    setMessages([...next, { role: 'assistant', content: '', pending: true }]);
     setBusy(true);
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    let started = false;
+    const timer = setTimeout(() => { if (!started) ctrl.abort(); }, TIMEOUT_MS);
     try {
-      const res = await api.chat({
-        messages: next.filter((m) => m !== WELCOME).map(({ role, content }) => ({ role, content })),
+      let acc = '';
+      const res = await chatStream({
+        messages: next.filter((m) => m !== WELCOME && !m.error && m.content).map(({ role, content: c }) => ({ role, content: c })),
         // d'où vient la position : le chat le dit, pour qu'on sache si c'est la vraie
         location: location ? {
           lat: location.lat,
@@ -56,28 +91,60 @@ export default function Chat() {
           demoName: location.source === 'demo' ? network.stopsById.get(settings.demoStop || network.defaultStop)?.name : undefined
         } : null,
         userId: user?.id
+      }, {
+        signal: ctrl.signal,
+        onDelta: (t) => { started = true; acc += t; updateLast({ content: acc }); }
       });
-      setMessages((m) => [...m, { role: 'assistant', content: res.reply, card: res.card }]);
+      // texte définitif (peut remplacer le flux s'il ne collait pas au trajet calculé) et carte du trajet
+      updateLast({ content: res.reply, card: res.card, pending: false });
     } catch (e) {
-      setMessages((m) => [...m, { role: 'assistant', content: `Oups, je n'arrive pas à répondre : ${e.message}` }]);
+      updateLast({
+        pending: false,
+        error: true,
+        retry: q,
+        content: ctrl.signal.aborted
+          ? "Ça prend trop de temps : je n'ai pas de réponse après 15 secondes. Le réseau est peut-être lent."
+          : `Oups, je n'arrive pas à répondre : ${e.message}`
+      });
     } finally {
+      clearTimeout(timer);
       setBusy(false);
     }
   };
 
+  const retry = (i) => send(messages[i].retry, messages.slice(0, i - 1));
+
+  const clear = () => {
+    if (messages.length <= 1 || busy) return;
+    setUndo(messages);
+    setMessages([WELCOME]);
+  };
+
   const SpeechRec = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
   const toggleVoice = () => {
-    if (!SpeechRec) return setMessages((m) => [...m, { role: 'assistant', content: "La dictée vocale n'est pas disponible sur ce navigateur. Essaie avec Chrome sur Android." }]);
+    if (!SpeechRec) return say("La dictée vocale n'est pas disponible sur ce navigateur. Essaie avec Chrome sur Android, ou écris ta question.");
     if (listening) return recRef.current?.stop();
     const rec = new SpeechRec();
-    rec.lang = 'fr-FR';
-    rec.interimResults = false;
-    rec.onresult = (e) => send(e.results[0][0].transcript);
+    rec.lang = navigator.language?.toLowerCase().startsWith('en') ? 'en-US' : 'fr-FR';
+    rec.interimResults = true; // le texte s'affiche pendant qu'on parle
+    rec.onresult = (e) => {
+      const r = e.results[e.results.length - 1];
+      const said = Array.from(e.results).map((x) => x[0].transcript).join(' ');
+      if (r.isFinal) send(said);
+      else setText(said);
+    };
     rec.onend = () => setListening(false);
-    rec.onerror = () => setListening(false);
+    rec.onerror = (e) => {
+      setListening(false);
+      if (VOICE_ERRORS[e.error]) say(VOICE_ERRORS[e.error]);
+    };
     recRef.current = rec;
     setListening(true);
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+    }
   };
 
   return (
@@ -91,33 +158,60 @@ export default function Chat() {
           <div style={{ font: "700 19px 'Space Grotesk', sans-serif" }}>GbêBus</div>
           <div className="small" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><LiveDot /> Assistant</div>
         </div>
-        <button className="btn sm ghost" onClick={() => setMessages([WELCOME])}>Effacer</button>
+        <button className="btn sm ghost" onClick={clear} disabled={busy || messages.length <= 1}>Effacer</button>
       </header>
 
-      <div className="msgs">
+      <div className="msgs" aria-live="polite">
         {messages.map((m, i) => (
           m.role === 'user'
             ? <div key={i} className="bubble me">{m.content}</div>
-            : (
-              <div key={i} className={`bubble bot ${m.card ? 'wide' : ''}`}>
-                <div style={{ whiteSpace: 'pre-line' }}><RichText text={m.content} /></div>
-                {m.card && <ChatCard card={m.card} />}
-              </div>
-            )
+            : m.pending && !m.content
+              ? (
+                <div key={i} className="bubble bot searching" aria-label="Je cherche ton bus">
+                  <span className="typing"><span /><span /><span /></span> Je cherche ton bus…
+                </div>
+              )
+              : (
+                <div key={i} className={`bubble bot ${m.card ? 'wide' : ''} ${m.error ? 'err' : ''}`}>
+                  <div style={{ whiteSpace: 'pre-line' }}><RichText text={m.content} />{m.pending && <span className="caret" aria-hidden />}</div>
+                  {m.card && <ChatCard card={m.card} />}
+                  {m.error && (
+                    <div className="row" style={{ gap: 8, marginTop: 8 }}>
+                      <button className="btn sm grow" onClick={() => retry(i)} disabled={busy}>Réessayer</button>
+                      <Link to="/itineraire" className="btn sm ghost grow">Chercher un itinéraire</Link>
+                    </div>
+                  )}
+                </div>
+              )
         ))}
-        {busy && <div className="bubble bot typing" aria-label="L'assistant écrit"><span /><span /><span /></div>}
         <div ref={endRef} />
       </div>
 
-      <div className="chips" style={{ padding: '0 16px 8px' }}>
-        {SUGGESTIONS.map((s) => <button key={s} className="chip" onClick={() => send(s)}>{s}</button>)}
-      </div>
+      {undo && (
+        <div className="undobar" role="status">
+          <span className="grow">Conversation effacée</span>
+          <button className="btn sm" onClick={() => { setMessages(undo); setUndo(null); }}>Annuler</button>
+        </div>
+      )}
+      {listening && (
+        <div className="listenbar" role="status">
+          <span className="pulse" aria-hidden /> <span className="grow">J'écoute… parle maintenant</span>
+          <button className="btn sm ghost" onClick={() => recRef.current?.stop()}>Arrêter</button>
+        </div>
+      )}
+      {!listening && !undo && (
+        <div className="chips" style={{ padding: '0 16px 8px' }}>
+          {SUGGESTIONS.map((s) => <button key={s} className="chip" onClick={() => send(s)} disabled={busy}>{s}</button>)}
+        </div>
+      )}
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <label htmlFor="msg" className="sr">Ton message</label>
-        <input id="msg" value={text} onChange={(e) => setText(e.target.value)} placeholder="Écris ou parle (nouchi accepté)…" autoComplete="off" />
-        {text.trim()
-          ? <button type="submit" className="roundbtn" aria-label="Envoyer" disabled={busy}><Icon name="send" size={20} color="#fff" /></button>
-          : <button type="button" className={`roundbtn ${listening ? 'listening' : ''}`} aria-label="Message vocal" onClick={toggleVoice}><Icon name="mic" size={22} color="#fff" /></button>}
+        <input id="msg" value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? "J'écoute…" : 'Écris ou parle (nouchi accepté)…'} autoComplete="off" />
+        {busy
+          ? <button type="button" className="roundbtn" aria-label="L'assistant répond…" disabled><span className="spin light" aria-hidden /></button>
+          : text.trim() && !listening
+            ? <button type="submit" className="roundbtn" aria-label="Envoyer"><Icon name="send" size={20} color="#fff" /></button>
+            : <button type="button" className={`roundbtn ${listening ? 'listening' : ''}`} aria-label={listening ? 'Arrêter l\'écoute' : 'Message vocal'} aria-pressed={listening} onClick={toggleVoice}><Icon name="mic" size={22} color="#fff" /></button>}
       </form>
     </div>
   );
@@ -139,6 +233,7 @@ function ChatCard({ card }) {
           <LineBadge id={first.lineId} size="lg" />
           <div className="grow">
             <div style={{ fontWeight: 600, fontSize: 15 }}>{nb ? `Arrive dans ${fmtMin(nb.etaSec)}` : 'Aucun bus repéré'}</div>
+            {nb && nb.stopsAway > 0 && !nb.scheduled && <div className="small">à {nb.stopsAway} arrêt{nb.stopsAway > 1 ? 's' : ''} de {name(first.from)}</div>}
             {nb && <div className="small" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
               <LiveDot live={!nb.estimated} />
               {nb.estimated ? 'Estimé d\'après les horaires' : `En direct · vu par ${nb.riders} passager${nb.riders > 1 ? 's' : ''}`}
@@ -150,15 +245,15 @@ function ChatCard({ card }) {
             <span key={i}>{i > 0 && ' · correspondance · '}{l.walkM ? `${l.walkM} m à pied · ` : ''}Ligne {l.lineId} : {name(l.from)} → {name(l.to)} ({l.stops} arrêts)</span>
           ))}
           {best.walkEndM ? ` · puis ${best.walkEndM} m à pied` : ''}
-          <br />Environ {fmtMin(best.rideSec)} de trajet · {fmtFare(best.fare)}
+          <br />Environ {fmtMin(best.rideSec)} de trajet{best.fare ? ` · ${fmtFare(best.fare)}` : ''}
           {nb?.occupancy && <> · {nb.occupancy === 'plein' ? 'bus signalé plein' : 'places libres signalées'}</>}
         </div>
         <div className="row" style={{ gap: 8 }}>
-          <Link to={`/carte?line=${first.lineId}`} className="btn sm grow">Voir sur la carte</Link>
-          <Link to={`/lignes/${first.lineId}?dir=${first.dir}&stop=${first.from}`} className="btn sm ghost grow">Les arrêts</Link>
+          <Link to={`/carte?line=${first.lineId}&stop=${first.from}`} className="btn sm grow">Voir sur la carte</Link>
+          <Link to={`/itineraire?from=${encodeURIComponent(card.from)}&to=${encodeURIComponent(card.to)}`} className="btn sm ghost grow">Tous les trajets</Link>
         </div>
         {!already && !saved && (
-          <button className="btn sm ghost" onClick={() => saveFavorites([...favorites, { id: `f${Date.now()}`, label: `${name(card.from)} → ${name(card.to)}`.slice(0, 30), from: card.from, to: card.to }]).then(() => setSaved(true))}>
+          <button className="btn sm ghost" onClick={() => saveFavorites([...favorites, { id: `f${Date.now()}`, label: `${card.fromName || name(card.from)} → ${card.toName || name(card.to)}`.slice(0, 30), from: card.from, to: card.to }]).then(() => setSaved(true))}>
             ☆ Ajouter aux favoris (alerte quand le bus arrive)
           </button>
         )}

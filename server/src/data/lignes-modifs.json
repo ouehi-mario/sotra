@@ -1,0 +1,9 @@
+{
+  "_aide": "Lignes suspendues ou interrompues (travaux, grève…), que l'app ne doit plus proposer. Ajoute une ligne par numéro ; retire-la quand elle roule à nouveau. Redémarre le serveur après modification.",
+  "suspendues": {
+    "772": {
+      "raison": "Travaux de voirie sur le boulevard de Vridi",
+      "depuis": "2025-02-10"
+    }
+  }
+}

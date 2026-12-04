@@ -48,7 +48,7 @@ export default function Permission() {
       </div>
       <div style={{ flex: 1 }} />
       <div className="col" style={{ gap: 10 }}>
-        <div className="dots" style={{ paddingBottom: 6 }}><span /><span className="on" /></div>
+        <div className="dots" style={{ paddingBottom: 6 }}><span /><span /><span /><span className="on" /></div>
         <button className="btn lg block" onClick={allow} disabled={busy}>{busy ? 'Un instant…' : 'Autoriser la localisation'}</button>
         <button className="btn block" style={{ background: 'transparent', color: 'var(--muted)' }} onClick={() => { finishOnboarding(false); navigate('/', { replace: true }); }}>
           Plus tard (mode démo)

@@ -18,13 +18,14 @@ const TYPES = [
 export default function Signaler() {
   const { uid, location, trip, reports, refreshUser, setToast } = useApp();
   const navigate = useNavigate();
-  const [type, setType] = useState(trip ? 'plein' : 'bouchon');
+  const [type, setType] = useState(null); // rien de choisi d'avance : pas de faux signalement par erreur
   const [detail, setDetail] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [voted, setVoted] = useState({});
 
   const send = async () => {
+    if (!type) return setError('Choisis ce qui se passe.');
     if (!location) return setError('Position inconnue : autorise la localisation ou utilise le mode démo dans ton profil.');
     setBusy(true);
     setError('');
@@ -82,7 +83,7 @@ export default function Signaler() {
           <input id="detail" className="input" value={detail} onChange={(e) => setDetail(e.target.value)} maxLength={140} placeholder="Ex. : bouchon au carrefour Siporex" />
         </label>
         {error && <div className="banner warn">{error}</div>}
-        <button className="btn lg block" onClick={send} disabled={busy}>{busy ? 'Envoi…' : 'Envoyer · +10 points'}</button>
+        <button className="btn lg block" onClick={send} disabled={busy || !type}>{busy ? 'Envoi…' : type ? 'Envoyer · +10 points' : 'Choisis ce qui se passe'}</button>
 
         {near.length > 0 && (
           <div className="col" style={{ gap: 10, borderTop: '1px solid var(--line)', paddingTop: 14 }}>
