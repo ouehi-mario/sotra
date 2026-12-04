@@ -5,6 +5,7 @@ import { Icon, LineBadge, LiveDot, PositionNote } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
 import { distance, fmtDist, fmtMin } from '../lib/geo.js';
 import { refName } from '../lib/places.js';
+import { recentDestinations, recentTrips } from '../lib/recent.js';
 import { useApp } from '../lib/store.jsx';
 import FavoriteEditor from './FavoriteEditor.jsx';
 
@@ -29,12 +30,33 @@ function useFavoriteTimes(favorites) {
   return times;
 }
 
+/** Prochain passage de chaque ligne aux arrêts proches (minutes sous les numéros), toutes les 20 s. */
+function useNearbyEtas(stops) {
+  const [etas, setEtas] = useState({});
+  const key = stops.map((s) => s.id).join('|');
+  useEffect(() => {
+    if (!stops.length) return undefined;
+    let alive = true;
+    const load = () =>
+      Promise.all(stops.map((s) => api.nextPerLine(s.id).then((arr) => {
+        const best = {};
+        for (const a of arr) if (!best[a.lineId] || a.etaSec < best[a.lineId].etaSec) best[a.lineId] = a;
+        return [s.id, best];
+      }).catch(() => [s.id, {}]))).then((pairs) => alive && setEtas(Object.fromEntries(pairs)));
+    load();
+    const t = setInterval(load, 20_000);
+    return () => { alive = false; clearInterval(t); };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return etas;
+}
+
 export default function Accueil() {
-  const { user, favorites, network, location, reports, watched, notifications, trip } = useApp();
+  const { user, favorites, network, location, reports, watched, notifications, trip, busAlert, setBusAlert, setToast } = useApp();
   const navigate = useNavigate();
   const times = useFavoriteTimes(favorites);
   const [editing, setEditing] = useState(null); // null | 'new' | favori
   const [openStop, setOpenStop] = useState(null); // arrêt dont on montre toutes les lignes
+  const [recents] = useState(() => recentTrips());
   const [lastSeen] = useState(() => Number(localStorage.getItem('gb_notif_seen') || 0));
   const unread = notifications.some((n) => n.at > lastSeen);
 
@@ -51,6 +73,8 @@ export default function Accueil() {
         return { ...s, lines: network.lines.filter((l) => !l.suspended && l.stops.some((id) => station.has(id))) };
       });
   }, [location, network]);
+
+  const etas = useNearbyEtas(nearby);
 
   const disruption = reports
     .filter((r) => ['bouchon', 'panne', 'inonde'].includes(r.type))
@@ -71,6 +95,26 @@ export default function Accueil() {
   const fromRef = from ?? nearestId;
   const go = (dest = to, start = fromRef) => {
     if (start && dest && start !== dest) navigate(`/itineraire?from=${encodeURIComponent(start)}&to=${encodeURIComponent(dest)}`);
+  };
+  // dernières destinations (1 geste) et derniers trajets, sans ceux qui ne sont plus dans le réseau
+  const lastDests = recentDestinations(4).filter((d) => d !== fromRef && refName(network, d)).slice(0, 3);
+  const lastTrips = recents.filter((r) => refName(network, r.from) && refName(network, r.to)).slice(0, 3);
+
+  // « Préviens-moi » sur le favori : alerte quand le bus du premier trajet approche de l'arrêt où monter
+  const alertFor = (opt) => {
+    const l = opt?.legs[0];
+    return l ? { lineId: l.lineId, dir: l.dir, stopId: l.from } : null;
+  };
+  const isAlerted = (opt) => {
+    const a = alertFor(opt);
+    return Boolean(a && busAlert && busAlert.lineId === a.lineId && busAlert.dir === a.dir && busAlert.stopId === a.stopId);
+  };
+  const toggleAlert = (opt) => {
+    const a = alertFor(opt);
+    if (!a) return;
+    if (isAlerted(opt)) return setBusAlert(null);
+    setBusAlert({ ...a, at: Date.now() });
+    setToast({ title: 'Alerte activée', body: `Je te préviens quand le ${a.lineId} arrive à ${refName(network, a.stopId)}.` });
   };
 
   return (
@@ -98,6 +142,15 @@ export default function Accueil() {
             <PlaceInput id="home-from" label="Je suis à" value={fromRef} onChange={setFrom} myPosition placeholder="Ma position, un quartier, un arrêt…"
               hint={fromRef && fromRef === nearestId && from === null ? <PositionNote /> : null} />
             <PlaceInput id="home-to" label="Je vais à" value={to} onChange={(v) => { setTo(v); if (v) go(v); }} placeholder="Ex. : Plateau, Yop, Gare Nord…" />
+            {!to && lastDests.length > 0 && (
+              <div className="quickchips" aria-label="Dernières destinations">
+                {lastDests.map((d) => (
+                  <button key={d} type="button" className="quickchip" onClick={() => go(d)} disabled={!fromRef}>
+                    <Icon name="pin" size={14} /> {refName(network, d)}
+                  </button>
+                ))}
+              </div>
+            )}
             <button type="submit" className="btn block" disabled={!fromRef || !to}>
               <Icon name="search" size={18} /> Trouver mon bus
             </button>
@@ -124,6 +177,11 @@ export default function Accueil() {
                 </div>
                 <div className="small light">{stopName(main.from)} → {stopName(main.to)}</div>
                 <FavTime opt={times[main.id]} dark onGo={() => navigate(`/itineraire?from=${encodeURIComponent(main.from)}&to=${encodeURIComponent(main.to)}`)} />
+                {times[main.id] && (
+                  <button className={`btn sm ${isAlerted(times[main.id]) ? '' : 'ghost'}`} style={{ alignSelf: 'flex-start', color: isAlerted(times[main.id]) ? undefined : '#fff', borderColor: 'rgba(255,255,255,.4)' }} onClick={() => toggleAlert(times[main.id])}>
+                    {isAlerted(times[main.id]) ? '🔔 Alerte activée · annuler' : `🔔 Préviens-moi quand le ${times[main.id].legs[0].lineId} arrive`}
+                  </button>
+                )}
               </div>
             )}
 
@@ -171,10 +229,16 @@ export default function Accueil() {
                     <div className="small">à {fmtDist(s.d)} · {Math.max(1, Math.round(s.d / 80))} min à pied</div>
                   </Link>
                   {/* un numéro : cette ligne sur la carte, avec son prochain bus à cet arrêt */}
-                  <div className="row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <div className="row" style={{ gap: 6, flexWrap: all ? 'wrap' : 'nowrap', justifyContent: 'flex-end', alignItems: 'flex-start' }}>
                     {(all ? s.lines : s.lines.slice(0, 5)).map((l) => (
-                      <Link key={l.id} to={`/carte?line=${encodeURIComponent(l.id)}&stop=${s.id}`} className="badgelink" aria-label={`Ligne ${l.id} : prochain bus à ${s.name}`}>
-                        <LineBadge line={l} size="sm" />
+                      <Link key={l.id} to={`/carte?line=${encodeURIComponent(l.id)}&stop=${s.id}`} className="badgelink" aria-label={`Ligne ${l.id} : prochain bus à ${s.name}${etas[s.id]?.[l.id] ? `, dans ${fmtMin(etas[s.id][l.id].etaSec)}` : ''}`}>
+                        <span className="badgeeta">
+                          <LineBadge line={l} size="sm" />
+                          {/* toujours une ligne de texte sous le numéro, pour que les badges restent alignés */}
+                          {etas[s.id] && (etas[s.id][l.id]
+                            ? <span className={`eta ${etas[s.id][l.id].estimated ? '' : 'live'}`}>{fmtMin(etas[s.id][l.id].etaSec)}</span>
+                            : <span className="eta" title="Aucun bus repéré">—</span>)}
+                        </span>
                       </Link>
                     ))}
                     {s.lines.length > 5 && (
@@ -187,6 +251,19 @@ export default function Accueil() {
               );
             })}
           </section>
+
+          {lastTrips.length > 0 && (
+            <section className="col" style={{ gap: 8 }}>
+              <h2 className="h2">Récents</h2>
+              {lastTrips.map((r) => (
+                <Link key={`${r.from}>${r.to}`} to={`/itineraire?from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}`} className="card row" style={{ padding: '12px 14px', color: 'var(--ink)', gap: 10 }}>
+                  <Icon name="clock" size={18} color="#5E6166" />
+                  <div className="grow" style={{ fontSize: 14, fontWeight: 600 }}>{refName(network, r.from)} → {refName(network, r.to)}</div>
+                  <Icon name="back" size={16} color="#5E6166" style={{ transform: 'rotate(180deg)' }} />
+                </Link>
+              ))}
+            </section>
+          )}
         </div>
       </div>
       {editing && <FavoriteEditor fav={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}

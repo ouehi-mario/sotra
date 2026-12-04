@@ -9,7 +9,7 @@ export default function Ligne() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const { network, location, reports, favLines, toggleFavLine } = useApp();
+  const { network, location, reports, favLines, toggleFavLine, wakeAlert, setWakeAlert, setToast } = useApp();
   const line = network.linesById.get(id);
   const dir = Number(params.get('dir')) === 1 && line?.directions[1] ? 1 : 0;
   const [status, setStatus] = useState(null);
@@ -85,6 +85,10 @@ export default function Ligne() {
                     <div className="small" style={{ fontSize: 13 }}>{s.etaSec != null ? fmtMin(s.etaSec) : i === stops.length - 1 ? 'terminus' : '—'}</div>
                   </div>
                   {me && <span className="pill" style={{ background: 'var(--blue-soft)', color: '#1E3A8A' }}>Ton arrêt</span>}
+                  {/* réveil : vibre et prévient quand on approche de cet arrêt (à ~400 m), même sans partager son trajet */}
+                  {!me && (wakeAlert?.stopId === s.id
+                    ? <button type="button" className="wakebtn on" onClick={() => setWakeAlert(null)}>⏰ Réveil activé · annuler</button>
+                    : <button type="button" className="wakebtn" aria-label={`Réveille-moi à ${s.name}`} onClick={() => { setWakeAlert({ stopId: s.id, lineId: line.id, at: Date.now() }); setToast({ title: 'Réveil activé', body: `Ton téléphone vibrera en arrivant à ${s.name}.` }); }}>⏰ Réveille-moi ici</button>)}
                   {ctrlAt.has(stationOf(s.id)) && <span className="pill" style={{ background: 'var(--slate)', color: '#fff' }}>Contrôle signalé</span>}
                   {s.buses.map((b) => (
                     <div key={b.id} className="busrow">

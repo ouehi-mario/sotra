@@ -3,7 +3,7 @@
 // répondre de façon naturelle. Sans clé ou si le modèle ne répond pas, une réponse
 // simple est construite à partir des mêmes faits : le chat marche toujours.
 import {
-  directionLabel, findCommunesInText, findLinesInText, findStopsInText,
+  directionLabel, findCommunesInText, findLinesInText, findStopsWithIndex,
   linesAtStop, linesById, linesInCommune, nearestStops, norm, operatorName, prepare, stationOf, stationsInPlace, stopsById
 } from './network.js';
 import { distance } from './geo.js';
@@ -42,13 +42,41 @@ function positionNote(location) {
   return { label: 'ta position GPS', warn: false, fact: null };
 }
 
+// Mots juste avant un lieu, qui disent si c'est le départ ou l'arrivée (texte déjà normalisé par prepare)
+const FROM_STRONG = /(depuis|a partir de|a partir d|en partant de|en partant d|en quittant|je quitte|quitte|je pars de|je pars d|pars de|je suis a|je suis au|je suis vers|je suis sur|je suis|suis a|suis au|from)$/;
+const TO_WORDS = /(aller|vais|va|allez|aller a|pour|vers|jusqu a|jusqu au|jusqu|jusque|direction|destination|to|a|au|aux|en|arriver a|arriver au|descendre a)$/;
+const FROM_WEAK = /(de|du|d|des)$/;
+
+/**
+ * Départ et arrivée d'après les mots autour des lieux trouvés.
+ * « kel bus pr alé o plato depui abobo » → départ Abobo, arrivée Plateau.
+ * @returns {{ from?: object, to?: object, sure: boolean, only?: 'from'|'to' }}
+ */
+export function tripRoles(prepared, hits) {
+  const roleOf = (index) => {
+    // « depuis le Plateau », « vers la gare » : l'article ne compte pas
+    const before = prepared.slice(Math.max(0, index - 40), index).trim().replace(/ (le|la|les|l)$/, '');
+    if (FROM_STRONG.test(before)) return 'from';
+    if (TO_WORDS.test(before)) return 'to';
+    if (FROM_WEAK.test(before)) return 'from';
+    return null;
+  };
+  const tagged = hits.map((h) => ({ stop: h.stop, role: roleOf(h.index) }));
+  const from = tagged.find((x) => x.role === 'from')?.stop;
+  const to = [...tagged].reverse().find((x) => x.role === 'to' && x.stop !== from)?.stop;
+  const only = hits.length === 1 ? tagged[0].role || undefined : undefined;
+  return { from, to, only, sure: Boolean(from || to) };
+}
+
 /** Analyse la question et rassemble les faits utiles. */
 export function buildFacts(text, location) {
   const facts = [];
   let card = null;
   const t = prepare(text).trim(); // texte normalisé, fautes de frappe corrigées
   const vehicles = computeVehicles();
-  let stops = findStopsInText(text);
+  const hits = findStopsWithIndex(text);
+  let stops = hits.map((h) => h.stop);
+  const roles = tripRoles(prepare(text), hits); // départ / arrivée d'après les mots autour
   // ligne suspendue (travaux, grève…) : on le dit, et on ne s'en sert pour rien d'autre
   const asked = findLinesInText(text);
   for (const l of asked.filter((x) => x.suspended)) {
@@ -118,8 +146,23 @@ export function buildFacts(text, location) {
     return { facts, card };
   }
 
-  // « Est-ce qu'il y a le 770 à l'arrêt CHU de Treichville ? » : cette ligne, à cet arrêt
+  // « Prochains bus à Siège SOTRA » : les bus qui arrivent à cet arrêt, pas un trajet vers lui.
+  // Un numéro qui fait partie du nom de l'arrêt (« 60 Lgts ») n'est pas une ligne.
   const exactStops = stops.filter((s) => !s.place);
+  const padded = ` ${t} `;
+  const askStop = /( prochains? (bus|passages?|departs?) | quels? bus passent | bus qui passent | horaires? )/.test(padded) && !/( aller | vers | pour | depuis | jusqu)/.test(padded);
+  const inName = (l, stop) => norm(stop.name).split(' ').includes(norm(l.ref || l.id));
+  if (askStop && exactStops.length === 1 && lines.every((l) => inName(l, exactStops[0]))) {
+    const stop = exactStops[0];
+    const arr = arrivals(stop.id, vehicles).slice(0, 5);
+    card = { type: 'stop', stopId: stop.id, arrivals: arr };
+    facts.push(arr.length
+      ? `Prochains bus à l'arrêt ${stop.name}${stop.commune ? ` (${stop.commune})` : ''} : ${arr.map((a) => `${a.lineId} vers ${directionLabel(a.lineId, a.dir)} dans ${mins(a.etaSec)} min (${a.estimated ? 'estimé' : 'en direct'})`).join(', ')}.`
+      : `Aucun bus repéré pour le moment vers l'arrêt ${stop.name}. Lignes qui y passent : ${linesAtStop(stop.id).map((l) => l.id).join(', ') || 'aucune'}.`);
+    return { facts, card };
+  }
+
+  // « Est-ce qu'il y a le 770 à l'arrêt CHU de Treichville ? » : cette ligne, à cet arrêt
   if (lines.length && exactStops.length === 1) {
     const line = lines[0], stop = exactStops[0];
     const serves = linesAtStop(stop.id).some((l) => l.id === line.id);
@@ -170,23 +213,21 @@ export function buildFacts(text, location) {
   // « depuis ici » : un seul arrêt cité + position connue => départ de l'arrêt le plus proche
   // (sauf « Lignes à Cocody », « quelles lignes passent à… » : on veut la liste des lignes, pas un trajet)
   const asksLines = /\blignes?\b/.test(t) && stops[0]?.place;
-  if (stops.length === 1 && near && !asksLines && /\b(aller|vers|pour|a|au|jusqu)\b/.test(t)) {
+  if (stops.length === 1 && near && !asksLines && roles.only !== 'from' && /\b(aller|vers|pour|a|au|jusqu)\b/.test(t)) {
     if (near[0].id !== stops[0].id) stops = [near[0], stops[0]];
   }
 
   if (stops.length >= 2) {
-    let from = stops[0], to = stops[stops.length - 1];
-    // « aller à Yopougon depuis Cocody » : le lieu cité après « depuis » est le départ
-    const dep = t.search(/ (depuis|a partir de|en partant de|en quittant) /);
-    if (dep >= 0) {
-      const at = (s) => t.indexOf(norm(s.place || s.name));
-      if (at(from) >= 0 && at(from) < dep && at(to) > dep) [from, to] = [to, from];
-    }
+    // départ et arrivée d'après les mots (« depuis Abobo », « o plato »), sinon dans l'ordre du texte
+    const from = roles.from || stops[0];
+    const to = roles.to || stops.filter((s) => s !== from).pop() || stops[stops.length - 1];
+    const label = (s) => s.place || s.name;
+    facts.push(`Trajet compris : départ ${label(from)}, arrivée ${label(to)}. Commence ta réponse par « De ${label(from)} à ${label(to)} : ».${roles.sure ? '' : " (Le sens n'est pas sûr : à la fin, propose en quelques mots d'inverser si l'utilisateur voulait l'inverse.)"}`);
     const plan = planTrip(from, to, vehicles);
     if (plan?.options.length) {
       card = { type: 'itinerary', ...plan };
       plan.options.forEach((o, i) => {
-        const legs = o.legs.map((l) => `${l.walkM ? `marcher ${l.walkM} m jusqu'à ${stopWhere(l.from)}, puis ` : ''}ligne ${l.lineId} direction ${l.direction}, de ${stopWhere(l.from)} à ${stopWhere(l.to)} (${l.stops} arrêts)`).join(', puis correspondance, ')
+        const legs = o.legs.map((l) => `${l.walkM ? `marcher ${l.walkM} m jusqu'à ${stopWhere(l.from)}, puis ` : ''}ligne ${l.lineId}${l.alt?.length ? ` (ou ${altList(l.alt, ', ')}, même trajet)` : ''} direction ${l.direction}, de ${stopWhere(l.from)} à ${stopWhere(l.to)} (${l.stops} arrêt${l.stops > 1 ? 's' : ''})`).join(', puis correspondance, ')
           + (o.walkEndM ? `, puis marcher ${o.walkEndM} m jusqu'à l'arrivée` : '');
         const nb = o.nextBus ? `le prochain ${o.legs[0].lineId} pour ${stopName(o.legs[0].from)} : ${busWhen(o.nextBus)}${o.nextBus.occupancy === 'plein' ? ', signalé plein' : o.nextBus.occupancy === 'libre' ? ', places libres signalées' : ''}` : 'pas de bus repéré pour le moment';
         facts.push(`${i === 0 ? "Option 1 (MEILLEURE, c'est celle affichée sur la carte sous ta réponse : décris-la en premier)" : `Option ${i + 1} (autre possibilité)`} : ${legs}. Trajet environ ${mins(o.rideSec)} min${price(o.fare)}. ${nb}.`);
@@ -239,13 +280,18 @@ function networkSummary() {
   return `${linesById.size} lignes de bus de la SOTRA (bus, Wibus, Navette, Express), d'après OpenStreetMap. Les prix ne sont connus que s'ils figurent dans les faits : sinon n'en parle pas.`;
 }
 
+/** « 209, 210, 40 et 27 autres » : les autres lignes du même trajet, en bref. */
+function altList(alt, sep) {
+  return alt.length <= 3 ? alt.join(sep) : `${alt.slice(0, 3).join(sep)} et ${alt.length - 3} autre${alt.length - 3 > 1 ? 's' : ''}`;
+}
+
 function fallbackAnswer(facts, card) {
   if (card?.type === 'itinerary') {
     const o = card.options[0];
-    const legs = o.legs.map((l, i) => `${l.walkM ? `${i ? 'Ensuite, marche' : 'Marche'} ${l.walkM} m jusqu'à ${stopName(l.from)}. ` : ''}${i && !l.walkM ? 'Ensuite, prends' : 'Prends'} le ${l.lineId} à ${stopName(l.from)} (direction ${l.direction}) et descends à ${stopName(l.to)}.`).join(' ');
+    const legs = o.legs.map((l, i) => `${l.walkM ? `${i ? 'Ensuite, marche' : 'Marche'} ${l.walkM} m jusqu'à ${stopName(l.from)}. ` : ''}${i && !l.walkM ? 'Ensuite, prends' : 'Prends'} le ${l.lineId}${l.alt?.length ? ` (ou le ${altList(l.alt, ', le ')})` : ''} à ${stopName(l.from)} (direction ${l.direction}) et descends à ${stopName(l.to)}.`).join(' ');
     const nb = o.nextBus;
     const when = nb ? ` Le prochain ${o.legs[0].lineId} ${nb.stopsAway && !nb.scheduled ? `est à ${nb.stopsAway} arrêt${nb.stopsAway > 1 ? 's' : ''} de ${stopName(o.legs[0].from)}, il ` : ''}arrive dans ${mins(nb.etaSec)} min${nb.estimated ? ' (estimé)' : ' (en direct)'}.` : '';
-    return `${legs}${o.walkEndM ? ` Puis marche ${o.walkEndM} m.` : ''}${when} Trajet d'environ ${mins(o.rideSec)} min${o.fare ? ` pour ${o.fare} F` : ''}.`;
+    return `${card.fromName && card.toName ? `De ${card.fromName} à ${card.toName} : ` : ''}${legs}${o.walkEndM ? ` Puis marche ${o.walkEndM} m.` : ''}${when} Trajet d'environ ${mins(o.rideSec)} min${o.fare ? ` pour ${o.fare} F` : ''}.`;
   }
   if (!facts.length) {
     return "Je peux t'aider à trouver ton bus. Dis-moi par exemple : « Quel bus pour aller de Siporex au Plateau ? », « Le 81 est où ? » ou « Quelles lignes passent à Cocody ? ».";
@@ -264,8 +310,9 @@ export function consistent(reply, card) {
   const said = [...String(reply).matchAll(/(?<![\d,.])(\d{1,3})(?![\d,.]|\s*(?:min|mn|arr[eê]t|f\b|fcfa|francs?|m\b|km|h\b|heures?|passag|%|fois|personnes?|s\b))/gi)]
     .map((m) => Number(m[1])).filter((n) => known.has(n));
   if (!said.length) return false;
-  const best = new Set(card.options[0].legs.map((l) => lineNum(l.lineId)));
-  const any = new Set(card.options.flatMap((o) => o.legs.map((l) => lineNum(l.lineId))));
+  const ids = (l) => [l.lineId, ...(l.alt || [])].map(lineNum);
+  const best = new Set(card.options[0].legs.flatMap(ids));
+  const any = new Set(card.options.flatMap((o) => o.legs.flatMap(ids)));
   return best.has(said[0]) && said.every((n) => any.has(n));
 }
 
@@ -344,7 +391,8 @@ async function callModel(system, history, { onDelta, signal } = {}) {
 
 /**
  * @param {{role:string,content:string}[]} messages historique (le dernier = question)
- * @param {{ onDelta?: (text:string) => void, signal?: AbortSignal }} [opts] onDelta : texte au fur et à mesure
+ * @param {{ onDelta?: (text:string) => void, signal?: AbortSignal, fast?: boolean }} [opts] onDelta : texte au fur et à mesure ;
+ *   fast : réponse rapide (bouton du chat), calculée sans IA
  */
 export async function answer(messages, location, opts = {}) {
   const history = (Array.isArray(messages) ? messages : [])
@@ -355,7 +403,7 @@ export async function answer(messages, location, opts = {}) {
   if (!last) return { reply: fallbackAnswer([], null), card: null, source: 'local' };
 
   const { facts, card } = buildFacts(last.content, location);
-  if (!process.env.OPENROUTER_API_KEY) return { reply: fallbackAnswer(facts, card), card, source: 'local' };
+  if (!process.env.OPENROUTER_API_KEY || opts.fast) return { reply: fallbackAnswer(facts, card), card, source: 'local' };
 
   const system = [
     "Tu es GbêBus, l'assistant des bus d'Abidjan. Tu es chaleureux et tu comprends le nouchi.",

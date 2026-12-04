@@ -251,3 +251,17 @@ select.input { appearance: auto; }
 .badgelink { display: inline-flex; padding: 4px 0; border-radius: 8px; }
 .badgelink:active .badge { transform: scale(.94); }
 .morebtn { border: 1px solid var(--line2); background: var(--card); border-radius: 10px; padding: 3px 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
+
+/* « Réveille-moi ici » sur la page d'une ligne */
+.wakebtn { align-self: flex-start; margin-top: 4px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; }
+.wakebtn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
+
+/* puces à un geste (destinations récentes, réponses rapides du chat) */
+.quickchips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.quickchips::-webkit-scrollbar { display: none; }
+.quickchip { flex-shrink: 0; height: 34px; padding: 0 12px; border-radius: 17px; border: 1px solid var(--line); background: #fff; color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.quickchip:active { background: var(--accent-soft); }
+.badgeeta { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
+.badgeeta .eta { white-space: nowrap; font-size: 11px; font-weight: 700; color: var(--muted); line-height: 1; }
+.badgeeta .eta.live { color: var(--green); }
+.badgeeta + .morebtn, .badgelink + .morebtn { align-self: flex-start; }

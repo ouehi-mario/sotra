@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Header, Icon, LineBadge, Toggle } from '../components/ui.jsx';
+import { api } from '../lib/api.js';
+import { atPlace, canBoard } from '../lib/board.js';
 import { clock, distance, fmtMin } from '../lib/geo.js';
 import { useApp } from '../lib/store.jsx';
 
@@ -11,7 +13,7 @@ export default function Trajet() {
 
 /** Avant de monter : choisir la ligne, le sens et l'arrêt de descente. */
 function TripSetup() {
-  const { network, location, startTrip, settings } = useApp();
+  const { network, location, startTrip, settings, vehicles } = useApp();
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const [lineId, setLineId] = useState(network.linesById.has(params.get('line')) ? params.get('line') : network.lines[0].id);
@@ -32,6 +34,29 @@ function TripSetup() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const destValue = options.includes(dest) ? dest : options[options.length - 1];
+
+  // Le bus est-il là ? Prochain passage de cette ligne à mon arrêt (mis à jour toutes les 10 s)
+  const boardStop = network.stopsById.get(g.stopIds[startIdx]);
+  const [eta, setEta] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    setEta(null);
+    const load = () => api.arrivals(boardStop.id, lineId)
+      .then((arr) => alive && setEta(arr.find((a) => a.lineId === lineId && a.dir === dir) || null))
+      .catch(() => {});
+    load();
+    const t = setInterval(load, 10_000);
+    return () => { alive = false; clearInterval(t); };
+  }, [boardStop.id, lineId, dir]);
+  const nearestBus = useMemo(() => (location
+    ? vehicles.filter((v) => v.lineId === lineId && v.dir === dir).sort((a, b) => distance(location, a) - distance(location, b))[0]
+    : null), [vehicles, location, lineId, dir]);
+  const board = canBoard(location, { bus: nearestBus || (eta && vehicles.find((v) => v.id === eta.vehicleId)), stop: boardStop, etaSec: eta?.etaSec });
+  // les bus estimés ne sont qu'une approximation : à l'arrêt, on peut dire que le bus est là quand même
+  const [forced, setForced] = useState(false);
+  useEffect(() => setForced(false), [lineId, dir]);
+  const canForce = !board.ok && atPlace(location, boardStop);
+  const ready = board.ok || forced;
 
   const go = async () => {
     setBusy(true);
@@ -77,7 +102,21 @@ function TripSetup() {
             <div className="banner warn"><Icon name="alert" size={18} color="#7A5300" /><span>Mode démo : le bus avancera tout seul sur la ligne, sans GPS.</span></div>
           )}
           {error && <div className="banner warn">{error}</div>}
-          <button className="btn lg block accent" onClick={go} disabled={busy || !destValue}>{busy ? 'Démarrage…' : 'Je suis dans le bus, partager'}</button>
+          <button className="btn lg block accent" onClick={go} disabled={busy || !destValue || !ready}>
+            {busy ? 'Démarrage…' : ready ? 'Je suis dans le bus, partager' : 'Le bus n\'est pas encore là'}
+          </button>
+          {!ready && (
+            <div className="col" style={{ gap: 6, alignItems: 'center', textAlign: 'center' }}>
+              <span className="small">
+                {!location ? 'Position inconnue : active la localisation.'
+                  : canForce ? <>Le {lineId} arrive à {boardStop.name} {eta ? <>dans <strong>{fmtMin(eta.etaSec)}</strong>{eta.estimated ? ' (estimé)' : ''}</> : 'bientôt'}. Le bouton s'active quand il est là.</>
+                    : <>Tu n'es pas près de {boardStop.name} ni d'un bus {lineId}. Va à l'arrêt : le bouton s'active quand le bus arrive.</>}
+              </span>
+              {canForce && (
+                <button className="btn sm ghost" onClick={() => setForced(true)}>Le {lineId} est là mais l'app ne le voit pas ?</button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

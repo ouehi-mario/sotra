@@ -161,6 +161,8 @@ export function AppProvider({ children }) {
   const saveFavorites = useCallback(async (list) => {
     const u = await api.favorites(uid, list);
     setUser(u);
+    // le serveur écarte un favori invalide : on le dit au lieu de faire croire qu'il est enregistré
+    if ((u.favorites?.length || 0) < Math.min(list.length, 10)) throw new Error("Ce favori n'a pas pu être enregistré. Choisis un départ et une arrivée dans la liste proposée.");
   }, [uid]);
 
   const updateProfile = useCallback(async (fields) => {
@@ -335,6 +337,22 @@ export function AppProvider({ children }) {
     return () => clearInterval(t);
   }, [network, busAlert, notify]);
 
+  // « Réveille-moi à cet arrêt » : sans partager son trajet, une alerte quand le GPS arrive près de l'arrêt
+  const [wakeAlert, setWakeAlert] = useState(() => load('gb_wake_alert', null)); // { stopId, lineId, at, armed }
+  useEffect(() => { store('gb_wake_alert', wakeAlert); }, [wakeAlert]);
+  useEffect(() => {
+    if (!network || !wakeAlert || !location) return;
+    if (Date.now() - wakeAlert.at > 3 * 3600_000) { setWakeAlert(null); return; } // oubliée après 3 h
+    const stop = network.stopsById.get(wakeAlert.stopId);
+    if (!stop) { setWakeAlert(null); return; }
+    const d = distance(location, stop);
+    // armé seulement une fois loin de l'arrêt : pas de réveil immédiat si on le règle en étant déjà tout près
+    if (!wakeAlert.armed) { if (d > 600) setWakeAlert({ ...wakeAlert, armed: true }); return; }
+    if (d > 400) return;
+    notify('wake', 'Réveille-toi, ton arrêt arrive !', `Tu arrives à ${stop.name}. Prépare-toi à descendre.`, `wakealert:${wakeAlert.stopId}:${wakeAlert.at}`);
+    setWakeAlert(null);
+  }, [network, wakeAlert, location, notify]);
+
   // « Rappel de partage » : on roule vite le long d'une ligne sans partager
   const lastNudge = useRef(0);
   useEffect(() => {
@@ -447,7 +465,7 @@ export function AppProvider({ children }) {
     uid, network, netError, vehicles, reports, connected, user, refreshUser, favorites, saveFavorites, updateProfile,
     onboarded, finishOnboarding, settings, setSettings, favLines, toggleFavLine,
     location, locStatus, trip, tripInfo, startTrip, endTrip, updateTrip,
-    notifications, notify, toast, setToast, setNotifications, watched, busAlert, setBusAlert
+    notifications, notify, toast, setToast, setNotifications, watched, busAlert, setBusAlert, wakeAlert, setWakeAlert
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

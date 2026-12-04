@@ -3,18 +3,19 @@ import PlaceInput from '../components/PlaceInput.jsx';
 import { useApp } from '../lib/store.jsx';
 
 export default function FavoriteEditor({ fav, onClose }) {
-  const { favorites, saveFavorites } = useApp();
+  const { favorites, saveFavorites, setToast } = useApp();
   const [label, setLabel] = useState(fav?.label || '');
   const [from, setFrom] = useState(fav?.from || '');
   const [to, setTo] = useState(fav?.to || '');
   const [error, setError] = useState('');
 
   const save = async () => {
-    if (!from || !to || from === to) return setError('Choisis deux arrêts différents.');
+    if (!from || !to || from === to) return setError(!from || !to ? 'Choisis un départ et une arrivée.' : "Le départ et l'arrivée doivent être différents.");
     const item = { id: fav?.id || `f${Date.now()}`, label: label.trim() || 'Mon trajet', from, to };
     const list = fav ? favorites.map((f) => (f.id === fav.id ? item : f)) : [...favorites, item];
     try {
       await saveFavorites(list);
+      setToast({ title: fav ? 'Favori modifié' : 'Favori enregistré', body: `${item.label} : le prochain bus s'affiche sur l'accueil.` });
       onClose();
     } catch (e) {
       setError(e.message);

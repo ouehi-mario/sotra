@@ -15,6 +15,11 @@ export default function PlaceInput({ value, onChange, label, id, placeholder, st
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState(false); // l'utilisateur a modifié le texte depuis le dernier choix
   const inputRef = useRef(null);
+  // valeurs à jour pour le délai de onBlur (sinon il voit l'état d'avant le choix et vide le champ)
+  const typedRef = useRef(false);
+  const valueRef = useRef(value);
+  typedRef.current = typed;
+  valueRef.current = value;
 
   // valeur changée de l'extérieur (inversion, lien, position) : on affiche son nom
   useEffect(() => { if (!typed) setText(refName(network, value)); }, [value, network]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -31,6 +36,8 @@ export default function PlaceInput({ value, onChange, label, id, placeholder, st
   }, [typed, text, network, stopsOnly]);
 
   const pick = (ref) => {
+    typedRef.current = false;
+    valueRef.current = ref;
     setTyped(false);
     setText(refName(network, ref));
     setOpen(false);
@@ -62,7 +69,7 @@ export default function PlaceInput({ value, onChange, label, id, placeholder, st
           onBlur={() => setTimeout(() => {
             setOpen(false);
             // rien choisi : on revient au nom de la valeur actuelle
-            if (typed) { setTyped(false); setText(refName(network, value)); }
+            if (typedRef.current) { setTyped(false); setText(refName(network, valueRef.current)); }
           }, 150)}
           onChange={(e) => {
             setText(e.target.value);

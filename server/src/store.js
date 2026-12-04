@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stopsById } from './network.js';
+import { resolveRef } from './network.js';
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data');
 const file = process.env.DB_FILE || path.join(dir, 'db.json');
@@ -95,8 +95,8 @@ export function publicUser(u) {
     trips: u.trips,
     reports: u.reports,
     helped: u.helped,
-    // les favoris vers des arrêts qui n'existent plus (ancien réseau d'exemple) sont ignorés
-    favorites: u.favorites.filter((f) => stopsById.has(f.from) && stopsById.has(f.to)),
+    // les favoris vers des arrêts ou des lieux qui n'existent plus (ancien réseau d'exemple) sont ignorés
+    favorites: u.favorites.filter((f) => resolveRef(f.from) && resolveRef(f.to)),
     level,
     rank: sameCommune.findIndex((x) => x.id === u.id) + 1,
     badges: [

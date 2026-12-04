@@ -4,11 +4,13 @@ import PlaceInput from '../components/PlaceInput.jsx';
 import { Header, Icon, LineBadge, LiveDot, PositionNote } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
 import { distance, fmtFare, fmtMin } from '../lib/geo.js';
-import { refName } from '../lib/places.js';
+import { canBoard } from '../lib/board.js';
+import { altList, refName } from '../lib/places.js';
+import { addRecent } from '../lib/recent.js';
 import { useApp } from '../lib/store.jsx';
 
 export default function Itineraire() {
-  const { network, location, favorites, saveFavorites, busAlert, setBusAlert, setToast } = useApp();
+  const { network, location, vehicles, favorites, saveFavorites, busAlert, setBusAlert, setToast } = useApp();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const nearest = useMemo(() => (location ? network.stations.reduce((b, s) => (!b || distance(location, s) < distance(location, b) ? s : b), null)?.id : ''), [location, network]);
@@ -18,7 +20,6 @@ export default function Itineraire() {
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [favLabel, setFavLabel] = useState('Maison → Travail');
   const [favSaved, setFavSaved] = useState(false);
 
   useEffect(() => {
@@ -30,7 +31,7 @@ export default function Itineraire() {
     let alive = true;
     setLoading(true);
     const load = () => api.itinerary(from, to)
-      .then((r) => alive && (setResult(r), setError('')))
+      .then((r) => { if (!alive) return; setResult(r); setError(''); if (r.options.length) addRecent(from, to); })
       .catch((e) => alive && setError(e.message))
       .finally(() => alive && setLoading(false));
     load();
@@ -41,7 +42,7 @@ export default function Itineraire() {
   const set = (patch) => setParams({ from, to, ...patch }, { replace: true });
   const name = (id) => network.stopsById.get(id)?.name;
   const isFav = favorites.some((f) => f.from === from && f.to === to);
-  const addFav = (label) => saveFavorites([...favorites, { id: `f${Date.now()}`, label: label.trim().slice(0, 30) || 'Mon trajet', from, to }]).then(() => setFavSaved(true)).catch(() => {});
+  const addFav = (label) => saveFavorites([...favorites, { id: `f${Date.now()}`, label: label.trim().slice(0, 30) || 'Mon trajet', from, to }]).then(() => { setFavSaved(true); setToast({ title: 'Favori enregistré', body: `${label.trim() || 'Mon trajet'} : le prochain bus s'affiche sur l'accueil.` }); }).catch((e) => setError(e.message));
 
   return (
     <div className="screen">
@@ -59,6 +60,13 @@ export default function Itineraire() {
           {!from && !to && <div className="card empty">Choisis un départ et une arrivée : une commune, un quartier ou un arrêt.</div>}
           {result && result.options.length === 0 && <div className="card empty">Aucun trajet trouvé de {result.fromName} à {result.toName}, même avec des correspondances.</div>}
 
+          {/* un seul geste : le favori prend le nom du trajet (modifiable ensuite depuis l'accueil) */}
+          {result?.options.length > 0 && (isFav || favSaved) && <div className="small" style={{ color: 'var(--green)', fontWeight: 600 }}>★ Dans tes favoris : le prochain bus s'affiche sur l'accueil.</div>}
+          {result?.options.length > 0 && !isFav && !favSaved && (
+            <button className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => addFav(`${refName(network, from)} → ${refName(network, to)}`)}>
+              ☆ Ajouter aux favoris
+            </button>
+          )}
           {result?.options.map((o, i) => {
             const nb = o.nextBus;
             const first = o.legs[0];
@@ -71,6 +79,7 @@ export default function Itineraire() {
                       <span key={k} className="row" style={{ gap: 6 }}>
                         {k > 0 && <Icon name="walk" size={16} color="#5E6166" />}
                         <LineBadge id={l.lineId} size="md" />
+                        {l.alt?.length > 0 && <span className="small">ou {l.alt.slice(0, 3).join(', ')}{l.alt.length > 3 ? '…' : ''}</span>}
                       </span>
                     ))}
                   </div>
@@ -83,7 +92,7 @@ export default function Itineraire() {
                   <div key={k} className="small" style={{ fontSize: 13 }}>
                     {k > 0 && <strong>Correspondance à {name(l.from)} · </strong>}
                     {l.walkM ? `À pied ${l.walkM} m jusqu'à l'arrêt · ` : ''}
-                    Ligne {l.lineId} vers {l.direction} : de <strong style={{ color: 'var(--ink)' }}>{name(l.from)}</strong> à <strong style={{ color: 'var(--ink)' }}>{name(l.to)}</strong> ({l.stops} arrêts)
+                    Ligne {l.lineId}{l.alt?.length ? <> (ou {altList(l.alt)})</> : ''} vers {l.direction} : de <strong style={{ color: 'var(--ink)' }}>{name(l.from)}</strong> à <strong style={{ color: 'var(--ink)' }}>{name(l.to)}</strong> ({l.stops} arrêt{l.stops > 1 ? 's' : ''})
                   </div>
                 ))}
                 {o.walkEndM && <div className="small" style={{ fontSize: 13 }}>Puis {o.walkEndM} m à pied jusqu'à l'arrivée</div>}
@@ -95,7 +104,7 @@ export default function Itineraire() {
                 </div>
                 <div className="row" style={{ gap: 8 }}>
                   <Link to={`/carte?line=${first.lineId}&stop=${first.from}`} className="btn ghost grow">Sur la carte</Link>
-                  {!nb || nb.etaSec <= 120
+                  {canBoard(location, { bus: nb && vehicles.find((v) => v.id === nb.vehicleId), stop: network.stopsById.get(first.from), etaSec: nb?.etaSec }).ok
                     ? <button className="btn grow" onClick={() => navigate(`/trajet?line=${first.lineId}&dir=${first.dir}&dest=${first.to}`)}>Je monte</button>
                     : busAlert?.lineId === first.lineId && busAlert.dir === first.dir && busAlert.stopId === first.from
                       ? <button className="btn grow ghost" onClick={() => setBusAlert(null)}>🔔 Alerte activée · annuler</button>
@@ -105,20 +114,6 @@ export default function Itineraire() {
             );
           })}
 
-          {/* première recherche : on propose d'en faire le trajet habituel */}
-          {result?.options.length > 0 && !isFav && !favSaved && favorites.length === 0 && (
-            <div className="card col" style={{ gap: 10, border: '2px solid var(--accent)' }}>
-              <div style={{ fontWeight: 600 }}>C'est ton trajet de tous les jours ?</div>
-              <div className="small">Enregistre-le : l'accueil t'affichera le prochain bus sans rien taper.</div>
-              <label className="sr" htmlFor="fav-name">Nom du favori</label>
-              <input id="fav-name" className="input" value={favLabel} maxLength={30} onChange={(e) => setFavLabel(e.target.value)} />
-              <button className="btn" onClick={() => addFav(favLabel)}>☆ Enregistrer en favori</button>
-            </div>
-          )}
-          {result?.options.length > 0 && !isFav && !favSaved && favorites.length > 0 && (
-            <button className="btn ghost" onClick={() => addFav(`${refName(network, from)} → ${refName(network, to)}`)}>☆ Ajouter ce trajet aux favoris</button>
-          )}
-          {favSaved && <div className="banner info">Enregistré : ton prochain bus s'affiche sur l'accueil.</div>}
         </div>
       </div>
     </div>

@@ -5,6 +5,7 @@ import { CircleMarker, MapContainer, Marker, Polyline, Popup, TileLayer, Tooltip
 import { Icon, LineBadge, LiveDot, REPORT_ICONS, REPORT_TINTS } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
 import { ago, distance, fmtMin, norm } from '../lib/geo.js';
+import { canBoard } from '../lib/board.js';
 import { stopIndex, useApp } from '../lib/store.jsx';
 
 const ABIDJAN = [5.335, -4.02];
@@ -160,6 +161,17 @@ export default function Carte() {
       ]
     : [];
 
+  // « 81 » : si c'est exactement le numéro d'une seule ligne, on l'ouvre sans autre geste
+  const typeQuery = (v) => {
+    const q = norm(v.trim());
+    const exact = q && network.lines.find((l) => !l.suspended && norm(l.id) === q);
+    if (exact && !network.lines.some((l) => l !== exact && norm(l.id).startsWith(q))) {
+      setQuery('');
+      setFilter(exact.id);
+      return;
+    }
+    setQuery(v);
+  };
   const pick = (r) => {
     setQuery('');
     if (r.kind === 'line') setFilter(r.l.id);
@@ -169,6 +181,11 @@ export default function Carte() {
   const alertOn = Boolean(top && focusStop && busAlert && busAlert.lineId === top.lineId && busAlert.dir === top.dir && busAlert.stopId === focusStop.id);
   const vote = (id, still) => api.vote(id, { userId: uid, still }).catch(() => {});
   const bus = selectedBus && vehicles.find((v) => v.id === selectedBus);
+  // « Je suis dans ce bus » : selon la distance entre moi et le bus (ou l'arrêt, s'il y arrive)
+  const busBoard = bus ? canBoard(location, { bus }) : { ok: false };
+  const topBoard = top && focusStop
+    ? canBoard(location, { bus: vehicles.find((v) => v.id === top.vehicleId), stop: focusStop, etaSec: top.etaSec })
+    : { ok: false };
   const dirLabel = (lineId, dir) => network.geoms.get(`${lineId}:${dir}`)?.label;
 
   return (
@@ -213,7 +230,7 @@ export default function Carte() {
           <label className="searchbar">
             <Icon name="search" size={20} color="#5E6166" />
             <span className="sr">Rechercher</span>
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Une ligne, un arrêt, une commune…" />
+            <input value={query} onChange={(e) => typeQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && results[0]) { e.preventDefault(); pick(results[0]); } }} enterKeyHint="search" placeholder="Une ligne, un arrêt, une commune…" />
             {query && <button className="iconbtn" style={{ width: 32, height: 32 }} aria-label="Effacer" onClick={() => setQuery('')}><Icon name="close" size={16} /></button>}
           </label>
           {results.length > 0 && (
@@ -254,9 +271,9 @@ export default function Carte() {
               <div className="small" style={{ fontSize: 13 }}>Prochain arrêt : <strong style={{ color: 'var(--ink)' }}>{bus.nextStopName || 'terminus'}</strong>{bus.occupancy && ` · ${bus.occupancy === 'plein' ? 'bus plein' : 'places libres'}`}</div>
               <div className="row" style={{ gap: 8 }}>
                 <Link to={`/lignes/${bus.lineId}?dir=${bus.dir}`} className="btn ghost grow">Voir les arrêts</Link>
-                {location && distance(location, bus) < 200
+                {busBoard.ok
                   ? <button className="btn grow" onClick={() => navigate(`/trajet?line=${bus.lineId}&dir=${bus.dir}`)}>Je suis dans ce bus</button>
-                  : <span className="small grow" style={{ textAlign: 'center' }}>Tu n'es pas près de ce bus</span>}
+                  : <span className="small grow" style={{ textAlign: 'center' }}>{busBoard.why}</span>}
               </div>
             </>
           ) : top && focusStop ? (
@@ -288,7 +305,7 @@ export default function Carte() {
               )}
               <div className="row" style={{ gap: 8 }}>
                 <Link to={`/lignes/${top.lineId}?dir=${top.dir}&stop=${focusStop.id}`} className="btn ghost grow">Voir les arrêts</Link>
-                {top.etaSec <= 120
+                {topBoard.ok
                   ? <button className="btn grow" onClick={() => navigate(`/trajet?line=${top.lineId}&dir=${top.dir}`)}>Je suis dans ce bus</button>
                   : alertOn
                     ? <button className="btn grow ghost" onClick={() => setBusAlert(null)}>🔔 Alerte activée · annuler</button>

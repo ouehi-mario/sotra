@@ -93,6 +93,11 @@ export function searchPlaces(index, query, limit = 8) {
 }
 
 /** Nom affiché d'une valeur (arrêt ou lieu). */
+/** « 209, 210, 40 et 26 autres » : les autres lignes du même trajet, en bref. */
+export function altList(alt = [], n = 3) {
+  return alt.length <= n ? alt.join(', ') : `${alt.slice(0, n).join(', ')} et ${alt.length - n} autre${alt.length - n > 1 ? 's' : ''}`;
+}
+
 export function refName(network, ref) {
   if (!ref) return '';
   if (ref.startsWith('place:')) return ref.slice(6);

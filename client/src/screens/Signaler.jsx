@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Icon, LineBadge, REPORT_ICONS, REPORT_TINTS } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
@@ -16,7 +16,7 @@ const TYPES = [
 ];
 
 export default function Signaler() {
-  const { uid, location, trip, reports, refreshUser, setToast } = useApp();
+  const { uid, network, location, trip, reports, refreshUser, setToast } = useApp();
   const navigate = useNavigate();
   const [type, setType] = useState(null); // rien de choisi d'avance : pas de faux signalement par erreur
   const [detail, setDetail] = useState('');
@@ -24,13 +24,32 @@ export default function Signaler() {
   const [error, setError] = useState('');
   const [voted, setVoted] = useState({});
 
+  // Pré-rempli : l'arrêt le plus proche (à moins de 400 m) et, en trajet, la ligne du trajet
+  const here = useMemo(() => {
+    if (!location) return null;
+    const s = network.stations.reduce((b, x) => (!b || distance(location, x) < distance(location, b) ? x : b), null);
+    if (!s || distance(location, s) > 400) return null;
+    const ids = new Set(network.stops.filter((x) => x.station === s.id).map((x) => x.id));
+    return { name: s.name, lines: network.lines.filter((l) => !l.suspended && l.stops.some((id) => ids.has(id))) };
+  }, [location, network]);
+  const [lineId, setLineId] = useState(trip?.lineId || null);
+  const [dir, setDir] = useState(trip ? trip.dir : null);
+  const line = lineId && network.linesById.get(lineId);
+  const pickLine = (id) => {
+    setLineId(id === lineId ? null : id);
+    const l = network.linesById.get(id);
+    // en trajet : le sens du trajet ; une ligne à un seul sens : ce sens ; sinon on demande
+    setDir(trip && id === trip.lineId ? trip.dir : l?.directions.length === 1 ? l.directions[0].dir : null);
+  };
+  const typeLabel = TYPES.find((t) => t.id === type)?.label;
+
   const send = async () => {
     if (!type) return setError('Choisis ce qui se passe.');
     if (!location) return setError('Position inconnue : autorise la localisation ou utilise le mode démo dans ton profil.');
     setBusy(true);
     setError('');
     try {
-      const out = await api.report({ userId: uid, type, lat: location.lat, lng: location.lng, lineId: trip?.lineId, dir: trip?.dir, detail });
+      const out = await api.report({ userId: uid, type, lat: location.lat, lng: location.lng, ...(line && dir != null ? { lineId, dir } : {}), detail });
       refreshUser();
       setToast({ title: 'Merci !', body: out.earned ? `Signalement envoyé : +${out.earned} points.` : 'Signalement déjà connu : ta confirmation a été comptée.' });
       navigate(-1);
@@ -79,11 +98,29 @@ export default function Signaler() {
           ))}
         </div>
 
+        {(trip || here?.lines.length > 0) && (
+          <div className="col" style={{ gap: 8 }}>
+            <div className="label">Quelle ligne ? (facultatif)</div>
+            <div className="chips" style={{ flexWrap: 'wrap' }}>
+              {(trip ? [network.linesById.get(trip.lineId), ...(here?.lines || []).filter((l) => l.id !== trip.lineId)] : here.lines).filter(Boolean).slice(0, 8).map((l) => (
+                <button key={l.id} type="button" className={`chip ${lineId === l.id ? 'on' : ''}`} aria-pressed={lineId === l.id} onClick={() => pickLine(l.id)}>{l.id}</button>
+              ))}
+            </div>
+            {line && line.directions.length > 1 && (
+              <div className="seg" style={{ gridTemplateColumns: `repeat(${line.directions.length}, 1fr)` }}>
+                {line.directions.map((d) => (
+                  <button key={d.dir} type="button" className={dir === d.dir ? 'on' : ''} onClick={() => setDir(d.dir)}>Vers {d.label}</button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         <label className="field" htmlFor="detail">Un détail ? (facultatif)
           <input id="detail" className="input" value={detail} onChange={(e) => setDetail(e.target.value)} maxLength={140} placeholder="Ex. : bouchon au carrefour Siporex" />
         </label>
         {error && <div className="banner warn">{error}</div>}
-        <button className="btn lg block" onClick={send} disabled={busy || !type}>{busy ? 'Envoi…' : type ? 'Envoyer · +10 points' : 'Choisis ce qui se passe'}</button>
+        <button className="btn lg block" onClick={send} disabled={busy || !type}>{busy ? 'Envoi…' : type ? `Envoyer « ${typeLabel} »${line && dir != null ? ` (ligne ${lineId})` : ''}${here ? ` à ${here.name}` : ''}` : 'Choisis ce qui se passe'}</button>
 
         {near.length > 0 && (
           <div className="col" style={{ gap: 10, borderTop: '1px solid var(--line)', paddingTop: 14 }}>

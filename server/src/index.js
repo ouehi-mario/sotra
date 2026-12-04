@@ -9,7 +9,7 @@ import cors from 'cors';
 import compression from 'compression';
 import { Server } from 'socket.io';
 import { answer } from './chat.js';
-import { geom, linesById, nearestStops, publicNetwork, stopsById } from './network.js';
+import { geom, linesById, nearestStops, publicNetwork, resolveRef, stopsById } from './network.js';
 import { planTrip } from './plan.js';
 import {
   arrivals, cleanReports, computeVehicles, createReport, endTrip, lineStatus, liveRiders, publicReports,
@@ -42,7 +42,15 @@ app.get('/api/stops/nearby', (req, res) => {
 
 app.get('/api/stops/:id/arrivals', (req, res) => {
   if (!stopsById.has(req.params.id)) return bad(res, 'Arrêt inconnu', 404);
-  res.json(arrivals(req.params.id).slice(0, 10));
+  // ?line=18 : seulement cette ligne ; ?each=1 : le prochain bus de chaque ligne (toutes les lignes) ;
+  // sinon les 10 prochains bus, toutes lignes
+  const line = req.query.line ? String(req.query.line) : null;
+  const all = arrivals(req.params.id).filter((a) => !line || a.lineId === line).sort((a, b) => a.etaSec - b.etaSec);
+  if (req.query.each) {
+    const seen = new Set();
+    return res.json(all.filter((a) => !seen.has(a.lineId) && seen.add(a.lineId)));
+  }
+  res.json(all.slice(0, 10));
 });
 
 app.get('/api/lines/:id/status', (req, res) => {
@@ -106,7 +114,7 @@ app.put('/api/users/:id/favorites', (req, res) => {
   if (!u) return bad(res, 'Identifiant invalide');
   const list = Array.isArray(req.body?.favorites) ? req.body.favorites : [];
   u.favorites = list
-    .filter((f) => f && stopsById.has(f.from) && stopsById.has(f.to))
+    .filter((f) => f && typeof f.from === 'string' && typeof f.to === 'string' && resolveRef(f.from) && resolveRef(f.to) && f.from !== f.to)
     .slice(0, 10)
     .map((f) => ({ id: String(f.id || `${f.from}-${f.to}`).slice(0, 60), label: String(f.label || '').slice(0, 30), from: f.from, to: f.to }));
   save();
@@ -156,7 +164,7 @@ app.post('/api/chat', async (req, res) => {
   const done = (out) => trackChat({ userId: req.body?.userId, question, source: out.source, ms: Date.now() - t0 });
 
   if (!req.body?.stream) {
-    const out = await answer(msgs, location);
+    const out = await answer(msgs, location, { fast: Boolean(req.body?.fast) });
     done(out);
     return res.json(out);
   }
@@ -170,7 +178,7 @@ app.post('/api/chat', async (req, res) => {
   };
   const ctrl = new AbortController();
   res.on('close', () => ctrl.abort()); // l'utilisateur a quitté : on arrête le modèle
-  const out = await answer(msgs, location, { onDelta: (t) => send('delta', { t }), signal: ctrl.signal });
+  const out = await answer(msgs, location, { onDelta: (t) => send('delta', { t }), signal: ctrl.signal, fast: Boolean(req.body?.fast) });
   done(out);
   if (!res.writableEnded) {
     send('done', out);

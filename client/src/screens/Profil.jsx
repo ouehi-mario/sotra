@@ -78,7 +78,10 @@ export default function Profil() {
           <div className="grid3">
             <div className="card stat"><div className="big" style={{ fontSize: 22 }}>{user.trips}</div><div className="small">trajets partagés</div></div>
             <div className="card stat"><div className="big" style={{ fontSize: 22 }}>{user.reports}</div><div className="small">signalements</div></div>
-            <div className="card stat"><div className="big" style={{ fontSize: 22 }}>{user.rank}<sup style={{ fontSize: 12 }}>{user.rank === 1 ? 'er' : 'e'}</sup></div><div className="small">à {user.commune}</div></div>
+            {/* pas de « 1er à Yopougon » avec 0 point : le rang ne compte qu'une fois qu'on a aidé */}
+            {user.points > 0
+              ? <div className="card stat"><div className="big" style={{ fontSize: 22 }}>{user.rank}<sup style={{ fontSize: 12 }}>{user.rank === 1 ? 'er' : 'e'}</sup></div><div className="small">à {user.commune}</div></div>
+              : <div className="card stat"><div className="big" style={{ fontSize: 22 }}>—</div><div className="small">pas encore classé</div></div>}
           </div>
 
           <section className="col" style={{ gap: 10 }}>

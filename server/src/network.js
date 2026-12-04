@@ -153,14 +153,82 @@ const MAX_OPTIONS = 5;
 export function placeItineraries(from, to, factor = () => 1) {
   const froms = from.place ? stationsInPlace(from.place) : [from];
   const tos = to.place ? stationsInPlace(to.place) : [to];
-  if (froms.length * tos.length > 400) return itineraries(from.id, to.id, factor); // deux grandes communes : arrêts principaux
+  const fromSet = new Set(froms.map((x) => stationOf(x.id)));
+  const toSet = new Set(tos.map((x) => stationOf(x.id)));
   const all = [];
-  for (const a of froms) for (const b of tos) all.push(...itineraries(a.id, b.id, factor, false));
-  // rien sur place : recherche avec marche et deux correspondances, entre les arrêts principaux
+
+  // 1. Bus directs : de n'importe quel arrêt du départ à n'importe quel arrêt de l'arrivée (même résultat
+  //    dans les deux sens, quelle que soit la taille des communes). Pour une commune ou un quartier, on monte
+  //    et on descend à l'arrêt le mieux desservi de cette ligne dans le lieu (gare, grand carrefour), pas au
+  //    premier arrêt après la limite de la commune. Pour un arrêt précis, c'est cet arrêt.
+  for (const g of geometry.values()) {
+    if (linesById.get(g.lineId)?.suspended) continue;
+    const st = (k) => stationOf(g.stopIds[k]);
+    const fi = [], ti = [];
+    g.stopIds.forEach((id, k) => {
+      if (fromSet.has(stationOf(id))) fi.push(k);
+      if (toSet.has(stationOf(id))) ti.push(k);
+    });
+    if (!fi.length || !ti.length) continue;
+    const reach = (k) => ti.some((m) => m > k && st(m) !== st(k));
+    const boards = fi.filter(reach);
+    if (!boards.length) continue;
+    // à égalité de lignes : monter le plus tard possible, descendre le plus tôt possible (trajet le plus court)
+    const best = (ks, later) => ks.reduce((x, k) => (x < 0 || servedAt(st(k)) > servedAt(st(x)) || (servedAt(st(k)) === servedAt(st(x)) && (later ? k > x : k < x)) ? k : x), -1);
+    const bi = from.place ? best(boards, true) : boards[boards.length - 1];
+    const alights = ti.filter((m) => m > bi && st(m) !== st(bi));
+    const aj = to.place ? best(alights, false) : alights[0];
+    const l = leg(g, bi, aj, factor);
+    all.push({ legs: [l], rideSec: l.rideSec, fare: linesById.get(g.lineId).fare });
+  }
+
+  // 2. Avec correspondance : chaque arrêt du départ vers chaque arrêt de l'arrivée (ou les arrêts principaux
+  //    pour deux grandes communes), puis, si toujours rien, marche et deux correspondances.
+  if (all.length < MAX_OPTIONS) {
+    if (froms.length * tos.length > 400) all.push(...itineraries(from.id, to.id, factor));
+    else for (const a of froms) for (const b of tos) all.push(...itineraries(a.id, b.id, factor, false));
+  }
   if (!all.length) all.push(...itineraries(from.id, to.id, factor));
-  all.sort((x, y) => x.legs.length - y.legs.length || x.rideSec - y.rideSec);
+  return cleanOptions(all);
+}
+
+const servedCache = new Map();
+/** Nombre de lignes qui passent à une station (une gare en a beaucoup, un petit arrêt une ou deux). */
+function servedAt(st) {
+  if (!servedCache.has(st)) servedCache.set(st, new Set((stationIndex.get(st) || []).map((x) => x.g.lineId)).size);
+  return servedCache.get(st);
+}
+
+/**
+ * Nettoie la liste des trajets :
+ * - pas de correspondance pour un seul arrêt (on marche, ou on prend un autre trajet) ;
+ * - les variantes qui montent et descendent aux mêmes arrêts sont regroupées (« 40, ou 206, 771… ») ;
+ * - les trajets directs d'abord, puis les plus rapides.
+ */
+function cleanOptions(all) {
+  const hasShortHop = (o) => o.legs.length > 1 && o.legs.some((l) => l.stops <= 1);
+  const pool = all.some((o) => !hasShortHop(o)) ? all.filter((o) => !hasShortHop(o)) : all;
+  pool.sort((x, y) => x.legs.length - y.legs.length || x.rideSec - y.rideSec);
+  const byPath = new Map();
+  const out = [];
+  for (const o of pool) {
+    const path = o.legs.map((l) => `${stationOf(l.from)}>${stationOf(l.to)}`).join('|');
+    const same = byPath.get(path);
+    if (same) {
+      // même montée, même descente : une seule carte, avec les autres lignes possibles
+      o.legs.forEach((l, i) => {
+        const keep = same.legs[i];
+        if (l.lineId !== keep.lineId && !(keep.alt || []).includes(l.lineId)) keep.alt = [...(keep.alt || []), l.lineId];
+      });
+      continue;
+    }
+    const copy = { ...o, legs: o.legs.map((l) => ({ ...l })) };
+    byPath.set(path, copy);
+    out.push(copy);
+  }
+  // une seule carte par suite de lignes (la plus rapide)
   const seen = new Set();
-  return all.filter((o) => {
+  return out.filter((o) => {
     const k = o.legs.map((l) => `${l.lineId}:${l.dir}`).join('>');
     return !seen.has(k) && seen.add(k);
   }).slice(0, MAX_OPTIONS);
@@ -222,6 +290,11 @@ for (const [w, list] of keywords) if (list.length > 3) keywords.delete(w);
  * Reconnaît les noms d'arrêts, puis les communes et quartiers (remplacés par leur arrêt principal).
  */
 export function findStopsInText(text) {
+  return findStopsWithIndex(text).map((f) => f.stop);
+}
+
+/** Comme findStopsInText, avec la position de chaque arrêt dans prepare(text). */
+export function findStopsWithIndex(text) {
   const t = prepare(text);
   const taken = []; // [début, fin] déjà reconnus
   const found = [];
@@ -231,8 +304,9 @@ export function findStopsInText(text) {
     for (;;) {
       const i = t.indexOf(` ${key} `, from);
       if (i < 0) return;
-      if (free(i, i + key.length + 2)) {
-        taken.push([i, i + key.length + 2]);
+      // le mot seul, sans les espaces autour : deux lieux qui se suivent (« yop plato ») sont tous deux reconnus
+      if (free(i + 1, i + 1 + key.length)) {
+        taken.push([i + 1, i + 1 + key.length]);
         found.push({ stop, index: i });
         return;
       }
@@ -246,7 +320,7 @@ export function findStopsInText(text) {
   }
   found.sort((a, b) => a.index - b.index);
   const out = [];
-  for (const f of found) if (!out.some((o) => stationOf(o.id) === stationOf(f.stop.id))) out.push(f.stop);
+  for (const f of found) if (!out.some((o) => stationOf(o.stop.id) === stationOf(f.stop.id))) out.push(f);
   return out;
 }
 
@@ -307,12 +381,20 @@ const NICKNAMES = {
   bingers: 'bingerville', attiecoube: 'attecoube', attcoube: 'attecoube', portbouet: 'port bouet'
 };
 
+// Mots de liaison écrits comme on parle ou en SMS : indispensables pour savoir d'où l'on part et où l'on va
+const WORD_FIX = {
+  depui: 'depuis', depuit: 'depuis', depus: 'depuis', dpuis: 'depuis', dpui: 'depuis', dpuit: 'depuis', dps: 'depuis',
+  o: 'au', pr: 'pour', pou: 'pour', vr: 'vers', vrs: 'vers', jusk: 'jusqu', jusqua: 'jusqu a', jusquau: 'jusqu au',
+  ale: 'aller', alle: 'aller', aler: 'aller', alr: 'aller', vai: 'vais', jvais: 'je vais', jvai: 'je vais',
+  jsuis: 'je suis', jsui: 'je suis', chui: 'je suis', chuis: 'je suis', kitte: 'quitte', kite: 'quitte', ds: 'dans'
+};
+
 let lastPrepared = ['', ''];
 /** Texte normalisé, chiffres décollés des lettres et fautes de frappe corrigées (entouré d'espaces). */
 export function prepare(text) {
   if (lastPrepared[0] === text) return lastPrepared[1];
   const words = norm(text).replace(/([a-z])(\d)/g, '$1 $2').replace(/(\d)([a-z]{3,})/g, '$1 $2').split(' ');
-  const out = ` ${words.map((w) => NICKNAMES[w] || fixWord(w)).join(' ')} `;
+  const out = ` ${words.map((w) => WORD_FIX[w] || NICKNAMES[w] || fixWord(w)).join(' ')} `;
   lastPrepared = [text, out];
   return out;
 }

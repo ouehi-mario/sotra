@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Icon, LineBadge, LiveDot } from '../components/ui.jsx';
 import { chatStream } from '../lib/api.js';
-import { fmtFare, fmtMin } from '../lib/geo.js';
+import { distance, fmtFare, fmtMin } from '../lib/geo.js';
+import { altList, refName } from '../lib/places.js';
+import { recentDestinations } from '../lib/recent.js';
 import { useApp } from '../lib/store.jsx';
 
 const WELCOME = {
@@ -37,7 +39,7 @@ function loadMessages() {
 }
 
 export default function Chat() {
-  const { location, user, network, settings } = useApp();
+  const { location, user, network, settings, favorites } = useApp();
   const [messages, setMessages] = useState(loadMessages);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -66,7 +68,21 @@ export default function Chat() {
     return copy;
   });
 
-  const send = async (content, base = messages) => {
+  // Réponses rapides selon le contexte (arrêt proche, favori, dernière destination) : calculées sans IA
+  const quick = useMemo(() => {
+    const out = [];
+    const st = location && network.stations.reduce((b, x) => (!b || distance(location, x) < distance(location, b) ? x : b), null);
+    if (st && distance(location, st) < 1500) out.push({ label: `Prochains bus à ${st.name}`, q: `Prochains bus à ${st.name}` });
+    const fav = favorites[0];
+    if (fav && refName(network, fav.from) && refName(network, fav.to)) out.push({ label: `★ ${fav.label || refName(network, fav.to)}`, q: `Quel bus de ${refName(network, fav.from)} à ${refName(network, fav.to)} ?` });
+    const dest = recentDestinations(3).find((d) => d !== fav?.to && refName(network, d));
+    if (dest && location) out.push({ label: `Aller à ${refName(network, dest)}`, q: `Quel bus pour aller à ${refName(network, dest)} ?` });
+    out.push({ label: 'Il y a un contrôleur ?', q: 'Il y a un contrôleur ?' });
+    return out.map((x) => ({ ...x, fast: true }));
+  }, [location, network, favorites]);
+  const chips = [...quick, ...SUGGESTIONS.filter((s) => !quick.some((x) => x.q === s) && s !== 'Il y a un contrôleur ?').map((s) => ({ label: s, q: s }))];
+
+  const send = async (content, base = messages, { fast = false } = {}) => {
     const q = (content ?? text).trim();
     if (!q || busy) return;
     setText('');
@@ -90,7 +106,8 @@ export default function Chat() {
           accuracy: location.accuracy,
           demoName: location.source === 'demo' ? network.stopsById.get(settings.demoStop || network.defaultStop)?.name : undefined
         } : null,
-        userId: user?.id
+        userId: user?.id,
+        fast
       }, {
         signal: ctrl.signal,
         onDelta: (t) => { started = true; acc += t; updateLast({ content: acc }); }
@@ -201,7 +218,7 @@ export default function Chat() {
       )}
       {!listening && !undo && (
         <div className="chips" style={{ padding: '0 16px 8px' }}>
-          {SUGGESTIONS.map((s) => <button key={s} className="chip" onClick={() => send(s)} disabled={busy}>{s}</button>)}
+          {chips.map((c) => <button key={c.label} className="chip" onClick={() => send(c.q, messages, { fast: c.fast })} disabled={busy}>{c.label}</button>)}
         </div>
       )}
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
@@ -242,7 +259,7 @@ function ChatCard({ card }) {
         </div>
         <div className="small" style={{ fontSize: 13 }}>
           {best.legs.map((l, i) => (
-            <span key={i}>{i > 0 && ' · correspondance · '}{l.walkM ? `${l.walkM} m à pied · ` : ''}Ligne {l.lineId} : {name(l.from)} → {name(l.to)} ({l.stops} arrêts)</span>
+            <span key={i}>{i > 0 && ' · correspondance · '}{l.walkM ? `${l.walkM} m à pied · ` : ''}Ligne {l.lineId}{l.alt?.length ? ` (ou ${altList(l.alt)})` : ''} : {name(l.from)} → {name(l.to)} ({l.stops} arrêt{l.stops > 1 ? 's' : ''})</span>
           ))}
           {best.walkEndM ? ` · puis ${best.walkEndM} m à pied` : ''}
           <br />Environ {fmtMin(best.rideSec)} de trajet{best.fare ? ` · ${fmtFare(best.fare)}` : ''}

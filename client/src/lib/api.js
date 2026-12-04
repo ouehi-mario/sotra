@@ -12,7 +12,9 @@ async function request(method, url, body) {
 export const api = {
   network: () => request('GET', '/api/network'),
   health: () => request('GET', '/api/health'),
-  arrivals: (stopId) => request('GET', `/api/stops/${encodeURIComponent(stopId)}/arrivals`),
+  arrivals: (stopId, lineId) => request('GET', `/api/stops/${encodeURIComponent(stopId)}/arrivals${lineId ? `?line=${encodeURIComponent(lineId)}` : ''}`),
+  /** Le prochain bus de chaque ligne à cet arrêt. */
+  nextPerLine: (stopId) => request('GET', `/api/stops/${encodeURIComponent(stopId)}/arrivals?each=1`),
   lineStatus: (lineId, dir) => request('GET', `/api/lines/${encodeURIComponent(lineId)}/status?dir=${dir}`),
   itinerary: (from, to) => request('GET', `/api/itinerary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   report: (body) => request('POST', '/api/reports', body),
