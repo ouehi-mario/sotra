@@ -335,3 +335,6 @@ select.input { appearance: auto; }
 .dlb-thanks { font-size: 18px; text-align: center; margin: 0; line-height: 1.4; }
 .dlb-ask { display: flex; flex-direction: column; gap: 8px; padding: 0 14px; flex-shrink: 0; max-height: 45vh; overflow-y: auto; }
 .dlb-ask:not(:empty) { padding: 10px 14px 0; }
+.dlb-dirs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 6px 12px 8px; background: var(--ink); flex-shrink: 0; }
+.dlb-dirs button { min-height: 44px; padding: 4px 8px; border-radius: 10px; border: 2px solid #3A3D42; background: transparent; color: #E8EAED; font-weight: 600; font-size: 14px; line-height: 1.2; cursor: pointer; }
+.dlb-dirs button.on { background: #fff; border-color: #fff; color: var(--ink); font-weight: 700; }

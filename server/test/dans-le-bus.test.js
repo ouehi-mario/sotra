@@ -108,6 +108,23 @@ test('départ au terminus, sens inconnu : pas de fin automatique', () => {
   rt.endTrip('dlb-6b');
 });
 
+test('le passager choisit le sens : le choix tient, sauf vrai trajet dans l\'autre sens', () => {
+  rt.startTrip('dlb-dir', { userId: 'test-dlb-user-dir', lineId: LINE, dir: null });
+  const start = g.stopProgress[2];
+  const { st, t } = ride('dlb-dir', start, 8, T0);
+  assert.equal(st.dir, 1);
+  assert.equal(st.dirSure, true);
+  assert.deepEqual(rt.setRiderDir('dlb-dir', 0), { ok: true });
+  // juste après le choix : la position suivante ne l'annule pas
+  const next = rt.updateTripPosition('dlb-dir', at(start + 8 * 30), t);
+  assert.equal(next.dir, 0, 'le choix du passager est gardé');
+  assert.equal(next.dirChanged, false);
+  // mais s'il roule vraiment dans l'autre sens, le GPS corrige
+  const { st: later } = ride('dlb-dir', start + 9 * 30, 10, t + 5000);
+  assert.equal(later.dir, 1);
+  rt.endTrip('dlb-dir');
+});
+
 test('marche hors du tracé pendant 3 min : trajet terminé automatiquement', () => {
   rt.startTrip('dlb-7', { userId: 'test-dlb-user-07', lineId: LINE, dir: 1 });
   const { t } = ride('dlb-7', g.stopProgress[2], 4, T0);

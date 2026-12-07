@@ -293,6 +293,15 @@ function EnCours({ onEnd }) {
         <div className="dlb-points" aria-label={`${earned} points gagnés`}>+{earned}<span> pts</span></div>
       </header>
 
+      {line.directions.length > 1 && (
+        <div className="dlb-dirs" role="radiogroup" aria-label="Sens du bus">
+          {line.directions.map((d) => (
+            <button key={d.dir} role="radio" aria-checked={d.dir === trip.dir} className={d.dir === trip.dir ? "on" : ""}
+              onClick={() => d.dir !== trip.dir && setTripDir(d.dir)}>Vers {d.label}</button>
+          ))}
+        </div>
+      )}
+
       <div className="dlb-map">
         <MapContainer center={[p0.lat, p0.lng]} zoom={16} zoomControl={false} attributionControl={false} style={{ height: '100%', width: '100%' }}>
           <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19} />

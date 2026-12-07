@@ -528,7 +528,7 @@ export function AppProvider({ children }) {
     const g = network.geoms.get(`${t.lineId}:${dir}`);
     const st = network.stopsById.get(t.destId)?.station;
     const dest = g?.stopIds.find((id) => id === t.destId || network.stopsById.get(id)?.station === st) || g?.stopIds[g.stopIds.length - 1];
-    updateTrip({ dir, destId: dest });
+    updateTrip({ dir, destId: dest, auto: false }); // choisi par le passager
     setTripLive((x) => (x ? { ...x, dir, askDir: false } : x));
     socketRef.current?.emit('trip:dir', { dir });
   }, [network, updateTrip]);

@@ -168,6 +168,12 @@ export function setRiderDir(socketId, dir) {
   if (!r || !geom(r.lineId, Number(dir))) return { error: 'Sens inconnu' };
   r.dir = Number(dir);
   r.dirChosen = Number(dir);
+  // le choix du passager compte : la détection repart de maintenant (l'historique ne l'annule pas),
+  // seul un vrai trajet dans l'autre sens pourra encore le corriger
+  const last = r.history?.[r.history.length - 1];
+  r.history = last ? [last] : [];
+  r.dirSure = false;
+  if (last?.proj[r.dir]) Object.assign(r, { progress: last.proj[r.dir].progress, offset: last.proj[r.dir].offset });
   return { ok: true };
 }
 

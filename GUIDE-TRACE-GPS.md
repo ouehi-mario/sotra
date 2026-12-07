@@ -44,9 +44,9 @@ On y arrive par le gros bouton de l’accueil, par « Je suis déjà dans le 770
 
 **Simuler le GPS dans Chrome (ordinateur)**
 1. Ouvrir `http://localhost:5173/dans-le-bus`, puis F12 › Ctrl+Maj+M (vue mobile).
-2. Menu ⋮ › More tools › **Sensors** › Location : « Other… », par exemple `5.2905, -4.0127` (Treichville, sur le 770).
+2. Menu ⋮ › More tools › **Sensors** › Location : « Other… », par exemple `5.29499, -4.00416` (Terminus CHU de Treichville, départ du 770 vers Akéikoi).
 3. Taper `770` › « C’est parti ». En haut : « Sens en cours de détection… ».
-4. Changer la latitude/longitude toutes les 5 à 10 s en suivant la rue (environ 50 m à chaque fois). Le sens se fixe, puis « En direct · 1 passager partage ce bus ».
+4. Changer la position toutes les 5 à 10 s en suivant la rue, avec ces points espacés d’environ 80 m : `5.29567, -4.00340` → `5.29732, -4.00264` → `5.29801, -4.00243` → `5.29942, -4.00240`. Le sens se fixe, puis « En direct · 1 passager partage ce bus ».
 
 **Avoir d’autres passagers dans le même bus** : pendant ce temps, `npm run trace -- --ligne 770 --sens 1 --passagers 2`. Le compteur passe à « 3 passagers » quand les positions sont à moins de 150 m.
 
@@ -56,6 +56,7 @@ On y arrive par le gros bouton de l’accueil, par « Je suis déjà dans le 770
 | Choisir le `02` en étant sur le 770 | Après quelques positions : « Tu sembles loin de la ligne 02. Tu es sûr du numéro ? » (Oui / Changer de ligne). |
 | « Préviens-moi avant mon arrêt » › toucher un arrêt | Le bouton affiche l’arrêt ; vibration et notification 2 arrêts avant. |
 | Sensors › Location : « No override » puis couper la position (ou ne plus bouger pendant 30 s) | « Estimé · GPS indisponible » : le bus continue au rythme moyen, et « Je suis à cet arrêt » le recale. |
+| Toucher l’autre sens sous l’en-tête (« Vers Terminus CHU de Treichville ») | Le sens change tout de suite et reste choisi. Le GPS ne le corrige que si le bus roule vraiment dans l’autre sens (bandeau « Sens corrigé »). |
 | Recharger la page | Le trajet reprend, avec ses points. |
 | Arriver au dernier arrêt, ou rester sans position 5 min, ou « Je suis descendu » | Écran « Merci ! Tu as aidé X passagers · +Y points ». Les points ne comptent qu’à partir de 3 arrêts parcourus. |
 
