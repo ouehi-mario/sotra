@@ -136,7 +136,7 @@ function LegCard({ leg: l, k, total, later, planned }) {
       {!later && approach && (
         <div className="col" style={{ gap: 6 }}>
           <div className="label">Le {l.lineId} arrive</div>
-          <BusTrack network={network} color={line?.color || 'var(--ink)'} busProg={approach.busProg} stops={approach.stops}
+          <BusTrack network={network} color={line?.color || 'var(--ink)'} busProg={approach.busProg} stops={approach.stops} allProgs={g.stopProgress}
             strong={(s) => s.id === l.from} label={(s) => (s.id === l.from ? 'tu montes ici' : null)}
             right={(s) => (s.id === l.from && bus ? (bus.atStop ? 'il est là' : fmtMin(bus.etaSec)) : null)} />
         </div>

@@ -19,6 +19,14 @@ function TripSetup() {
   const navigate = useNavigate();
   const [lineId, setLineId] = useState(network.linesById.has(params.get('line')) ? params.get('line') : network.lines[0].id);
   const [dirState, setDir] = useState(Number(params.get('dir')) === 1 ? 1 : 0);
+  const [lineText, setLineText] = useState(lineId);
+  const typeLine = (v) => {
+    setLineText(v);
+    const k = v.trim().toUpperCase();
+    const m = network.linesById.get(v.trim()) || network.lines.find((l) => l.id.toUpperCase() === k);
+    if (m) setLineId(m.id);
+  };
+  const lineUnknown = lineText.trim() && !network.lines.some((l) => l.id.toUpperCase() === lineText.trim().toUpperCase());
   const line = network.linesById.get(lineId);
   const dir = line.directions[dirState] ? dirState : 0;
   const g = network.geoms.get(`${lineId}:${dir}`);
@@ -78,14 +86,18 @@ function TripSetup() {
         <div className="pad" style={{ paddingTop: 4 }}>
           <div className="card col" style={{ gap: 12 }}>
             <label className="field" htmlFor="trip-line">Ligne (le numéro affiché sur le bus)
-              <select id="trip-line" className="input" value={lineId} onChange={(e) => setLineId(e.target.value)}>
-                {network.lines.map((l) => <option key={l.id} value={l.id}>{l.id} · {l.name}</option>)}
-              </select>
+              <input id="trip-line" className="input" list="trip-lines" autoComplete="off" placeholder="Ex. 81" value={lineText}
+                onChange={(e) => typeLine(e.target.value)} onFocus={(e) => e.target.select()} />
+              <datalist id="trip-lines">
+                {network.lines.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+              </datalist>
+              {lineUnknown ? <span className="small" style={{ color: '#B42318' }}>Ligne inconnue : choisis dans la liste</span> : <span className="small">{line.name}</span>}
             </label>
             <div className="field">Sens
               <div className="seg" style={{ gridTemplateColumns: `repeat(${line.directions.length}, 1fr)` }}>
                 {line.directions.map((d) => <button key={d.dir} className={d.dir === dir ? 'on' : ''} onClick={() => setDir(d.dir)}>Vers {d.label}</button>)}
               </div>
+              <span className="small">Pas sûr ? Ton GPS vérifie le sens pendant le trajet et le corrige tout seul.</span>
             </div>
             <label className="field" htmlFor="dest">Je descends à
               <select id="dest" className="input" value={destValue} onChange={(e) => setDest(e.target.value)}>
@@ -103,7 +115,7 @@ function TripSetup() {
             <div className="banner warn"><Icon name="alert" size={18} color="#7A5300" /><span>Mode démo : le bus avancera tout seul sur la ligne, sans GPS.</span></div>
           )}
           {error && <div className="banner warn">{error}</div>}
-          <button className="btn lg block accent" onClick={go} disabled={busy || !destValue || !ready}>
+          <button className="btn lg block accent" onClick={go} disabled={busy || !destValue || !ready || Boolean(lineUnknown)}>
             {busy ? 'Démarrage…' : ready ? 'Je suis dans le bus, partager' : 'Le bus n\'est pas encore là'}
           </button>
           {!ready && (
@@ -126,7 +138,7 @@ function TripSetup() {
 
 /** Pendant le trajet. */
 function TripLive() {
-  const { trip, tripInfo, network, reports, endTrip, updateTrip, settings, setToast } = useApp();
+  const { trip, tripInfo, tripLive, stillIn, setTripDir, network, reports, endTrip, updateTrip, settings, setToast } = useApp();
   const navigate = useNavigate();
   const [ending, setEnding] = useState(false);
   const line = network.linesById.get(trip.lineId);
@@ -197,7 +209,26 @@ function TripLive() {
 
       <div className="scroll">
         <div className="pad">
-          {tripInfo && !tripInfo.onRoute && (
+          {tripLive?.askStillIn && (
+            <div className="card col" role="alert" style={{ gap: 8, border: '2px solid var(--accent)' }}>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>Tu es toujours dans le {line.id} ?</div>
+              <div className="small">Ta position est loin du trajet du {line.id} depuis plus de 2 minutes.</div>
+              <div className="row" style={{ gap: 8 }}>
+                <button className="btn grow" onClick={stillIn}>Oui, toujours</button>
+                <button className="btn ghost grow" onClick={stop}>Non, je suis descendu</button>
+              </div>
+            </div>
+          )}
+          {tripLive?.askDir && (
+            <div className="card col" style={{ gap: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 15 }}>Ton {line.id} va vers où ?</div>
+              <div className="small">Ton GPS ne permet pas encore de le savoir.</div>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                {line.directions.map((d) => <button key={d.dir} className={`btn sm grow ${d.dir === trip.dir ? '' : 'ghost'}`} onClick={() => setTripDir(d.dir)}>Vers {d.label}</button>)}
+              </div>
+            </div>
+          )}
+          {tripInfo && !tripInfo.onRoute && !tripLive?.askStillIn && (
             <div className="banner warn"><Icon name="alert" size={18} color="#7A5300" /><span>Tu sembles loin de la ligne {line.id}. Si tu es descendu, appuie sur « Je descends ».</span></div>
           )}
           {settings.notif.wake && (
@@ -220,6 +251,8 @@ function TripLive() {
                 color={line.color}
                 busProg={tripInfo.progress}
                 busText="Ton bus"
+                allProgs={g.stopProgress}
+                gapTime={(a, b) => fmtMin((b.prog - a.prog) / speed)}
                 stops={[
                   ...(lastPassed ? [lastPassed] : []),
                   ...(allStops ? remaining : remaining.filter((x, k) => k < 6 || reportsAt.has(x.id) || x.id === trip.destId))

@@ -6,12 +6,20 @@ import { Icon } from './ui.jsx';
  * @param {{ network, stops: {id:string, prog:number}[], busProg: number|null, color: string,
  *   label?: (s) => string|null, right?: (s) => any, below?: (s) => any, strong?: (s) => boolean, busText?: string }} p
  */
-export default function BusTrack({ network, stops, busProg, color, label, right, below, strong, busText = 'Le bus' }) {
+export default function BusTrack({ network, stops, busProg, color, label, right, below, strong, busText = 'Le bus', allProgs, gapTime }) {
   const name = (id) => network.stopsById.get(id)?.name || id;
   const rows = [];
   let placed = busProg == null;
+  let prev = null;
   stops.forEach((s, k) => {
-    if (s.gap) { rows.push({ gap: s.gap }); return; }
+    if (s.gap) { rows.push({ gap: s.gap }); prev = null; return; }
+    // long tronçon sans aucun arrêt connu : on le dit, sinon on croit le bus bloqué
+    if (prev && allProgs && s.prog - prev.prog > 2000 && !allProgs.some((p) => p > prev.prog + 1 && p < s.prog - 1)) {
+      const inside = busProg != null && busProg > prev.prog + 30 && busProg < s.prog - 30;
+      rows.push({ long: (s.prog - prev.prog) / 1000, inside, time: gapTime?.(prev, s) });
+      if (inside) placed = false; // le bus sera placé juste avant l'arrêt suivant
+    }
+    prev = s;
     const at = !placed && Math.abs(s.prog - busProg) <= 30;
     if (!placed && !at && s.prog > busProg) {
       rows.push({ bus: true, text: k === 0 ? `${busText} arrive vers ${name(s.id)}` : `${busText} roule vers ${name(s.id)}` });
@@ -30,6 +38,16 @@ export default function BusTrack({ network, stops, busProg, color, label, right,
             <div key={`gap${i}`} className="tl-item" style={{ minHeight: 28 }}>
               <div className="tl-rail"><div className="rail" style={{ flex: 1, borderLeft: `3px dotted ${color}`, background: 'transparent', width: 0 }} /></div>
               <div className="small grow" style={{ paddingBottom: 6 }}>⋯ {r.gap} arrêt{r.gap > 1 ? 's' : ''}</div>
+            </div>
+          );
+        }
+        if (r.long) {
+          return (
+            <div key={`long${i}`} className="tl-item" style={{ minHeight: 30 }}>
+              <div className="tl-rail"><div className="rail" style={{ flex: 1, borderLeft: `3px dashed ${color}`, background: 'transparent', width: 0, marginLeft: 6 }} /></div>
+              <div className="small grow" style={{ paddingBottom: 6 }}>
+                {r.long.toFixed(1).replace('.', ',')} km sans arrêt{r.time ? ` · environ ${r.time}` : ''}{r.inside ? ' · ton bus est sur ce tronçon' : ''}
+              </div>
             </div>
           );
         }

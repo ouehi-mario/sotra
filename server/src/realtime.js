@@ -3,6 +3,7 @@ import { distance, pointAt, project } from './geo.js';
 import {
   allGeometries, geom, indexInGeom, inService, linesById, nearestStops, nextServiceStart, speedMs, stopsById, travelSec
 } from './network.js';
+import { clusterByProgress, riderStatus, smoothedSpeed, trackPoint } from './live.js';
 import { track, trackLine } from './stats.js';
 import { addPoints, getUser, reports as storedReports, save, setReports } from './store.js';
 
@@ -11,7 +12,6 @@ import { addPoints, getUser, reports as storedReports, save, setReports } from '
 // ---------------------------------------------------------------------------
 const RIDER_TIMEOUT_MS = 60_000; // un passager sans nouvelle position depuis 60 s est ignoré
 const MAX_OFFSET_M = 400; // au-delà, le passager n'est pas sur la ligne
-const CLUSTER_GAP_M = 300; // passagers à moins de 300 m l'un de l'autre = même bus
 const POINTS_PER_MIN = 2;
 const POINTS_TRIP = 10;
 const POINTS_REPORT = 10;
@@ -41,7 +41,9 @@ const RESUME_WINDOW_MS = 2 * 60_000;
 // Passagers (trajets partagés)
 // ---------------------------------------------------------------------------
 export function startTrip(socketId, { userId, lineId, dir }) {
-  if (!linesById.has(String(lineId)) || !geom(String(lineId), Number(dir))) return { error: 'Ligne inconnue' };
+  // sens : celui choisi par le passager, ou null = détecté d'après son GPS
+  const chosen = dir === null || dir === undefined || dir === 'auto' || dir === '' ? null : Number(dir);
+  if (!linesById.has(String(lineId)) || (chosen != null && !geom(String(lineId), chosen))) return { error: 'Ligne inconnue' };
   const user = getUser(userId);
   if (!user) return { error: 'Utilisateur inconnu' };
   // Reconnexion pendant un trajet : on reprend le même trajet (même heure de départ,
@@ -51,30 +53,32 @@ export function startTrip(socketId, { userId, lineId, dir }) {
   if (p) {
     clearTimeout(p.timer);
     paused.delete(user.id);
-    if (p.rider.lineId === String(lineId) && p.rider.dir === Number(dir)) resumed = p.rider;
+    if (p.rider.lineId === String(lineId) && (chosen == null || p.rider.dir === chosen)) resumed = p.rider;
     else finishTrip(p.rider);
   }
   riders.set(socketId, {
     socketId,
     userId: user.id,
     lineId: String(lineId),
-    dir: Number(dir),
+    dir: chosen ?? resumed?.dir ?? null,
+    dirChosen: chosen,
     startedAt: resumed?.startedAt ?? Date.now(),
     lastCredit: resumed?.lastCredit ?? Date.now(),
-    history: resumed?.history ?? []
+    history: resumed?.history ?? [],
+    offRouteSince: null
   });
-  return { ok: true, resumed: Boolean(resumed) };
+  return { ok: true, resumed: Boolean(resumed), dir: chosen ?? resumed?.dir ?? null };
 }
 
-export function updateTripPosition(socketId, { lat, lng }) {
+/**
+ * Nouvelle position GPS d'un passager : projetée sur le tracé, sens détecté / vérifié,
+ * arrêt actuel, prochain arrêt, temps d'arrivée, et « Tu es toujours dans le bus ? » s'il s'en éloigne.
+ */
+export function updateTripPosition(socketId, { lat, lng }, now = Date.now()) {
   const r = riders.get(socketId);
   if (!r || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  const g = geom(r.lineId, r.dir);
-  const { progress, offset } = project(g.poly, { lat, lng });
-  const now = Date.now();
-  Object.assign(r, { lat, lng, progress, offset, t: now });
-  r.history.push({ progress, t: now });
-  if (r.history.length > 12) r.history.shift();
+  const { dirChanged } = trackPoint(r, { lat, lng }, now);
+  const offset = r.offset;
 
   // Points : 2 par minute de partage
   if (now - r.lastCredit >= 60_000 && offset < MAX_OFFSET_M) {
@@ -88,7 +92,30 @@ export function updateTripPosition(socketId, { lat, lng }) {
     }
     r.lastCredit += mins * 60_000;
   }
-  return { progress, offset, onRoute: offset < MAX_OFFSET_M };
+  return { ...riderStatus(r, now, { factor: speedFactor(r.lineId) }), dirChanged };
+}
+
+/** « Oui, je suis toujours dans le bus » : on ne redemande pas avant 2 min. */
+export function confirmStillIn(socketId, now = Date.now()) {
+  const r = riders.get(socketId);
+  if (!r) return null;
+  if (r.offRouteSince) r.offRouteSince = now;
+  return { ok: true };
+}
+
+/** Le passager donne le sens (quand le GPS hésitait). */
+export function setRiderDir(socketId, dir) {
+  const r = riders.get(socketId);
+  if (!r || !geom(r.lineId, Number(dir))) return { error: 'Sens inconnu' };
+  r.dir = Number(dir);
+  r.dirChosen = Number(dir);
+  return { ok: true };
+}
+
+/** État d'un passager (tests, débogage). */
+export function riderState(socketId, now = Date.now()) {
+  const r = riders.get(socketId);
+  return r ? riderStatus(r, now, { factor: speedFactor(r.lineId) }) : null;
 }
 
 /** « Je descends » : fin immédiate du trajet. */
@@ -259,15 +286,7 @@ export function voteReport({ userId, reportId, still }) {
 // Bus : positions en direct + bus estimés
 // ---------------------------------------------------------------------------
 function measuredSpeed(members) {
-  const speeds = [];
-  for (const m of members) {
-    const h = m.history;
-    if (h.length >= 2) {
-      const a = h[0], b = h[h.length - 1];
-      const dt = (b.t - a.t) / 1000;
-      if (dt > 5) speeds.push((b.progress - a.progress) / dt);
-    }
-  }
+  const speeds = members.map(smoothedSpeed).filter((v) => v != null);
   if (!speeds.length) return null;
   speeds.sort((a, b) => a - b);
   const s = speeds[Math.floor(speeds.length / 2)];
@@ -303,16 +322,11 @@ export function computeVehicles(now = Date.now()) {
     if (line.suspended) continue; // ligne suspendue : aucun bus
     const factor = speedFactor(g.lineId);
     const live = [...riders.values()]
-      .filter((r) => r.lineId === g.lineId && r.dir === g.dir && r.t && now - r.t < RIDER_TIMEOUT_MS && r.offset < MAX_OFFSET_M)
-      .sort((a, b) => a.progress - b.progress);
+      // sens sûr (détecté) ou donné par le passager : pas de bus affiché dans le mauvais sens
+      .filter((r) => r.lineId === g.lineId && r.dir === g.dir && (r.dirSure || r.dirChosen != null) && r.t && now - r.t < RIDER_TIMEOUT_MS && r.offset < MAX_OFFSET_M);
 
-    // Regroupement des passagers proches = un même bus
-    const clusters = [];
-    for (const r of live) {
-      const last = clusters[clusters.length - 1];
-      if (last && r.progress - last[last.length - 1].progress < CLUSTER_GAP_M) last.push(r);
-      else clusters.push([r]);
-    }
+    // Regroupement des passagers proches (même ligne, même sens, moins de 150 m) = un même bus
+    const clusters = clusterByProgress(live);
     for (const c of clusters) {
       const progress = c.reduce((s, r) => s + r.progress, 0) / c.length;
       const speed = measuredSpeed(c) ?? g.speed * factor;

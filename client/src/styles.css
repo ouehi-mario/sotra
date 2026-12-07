@@ -296,3 +296,6 @@ select.input { appearance: auto; }
 .bustrack .busdot { width: 26px; height: 26px; border-radius: 13px; display: flex; align-items: center; justify-content: center; margin-left: -6px; box-shadow: 0 0 0 4px rgba(232,89,12,.18); animation: buspulse 1.6s ease-in-out infinite; }
 .bustrack .busnowtext { font-weight: 700; font-size: 14px; color: var(--accent-text); padding: 4px 0 8px; }
 @keyframes buspulse { 50% { box-shadow: 0 0 0 8px rgba(232,89,12,.08); } }
+
+/* Bus en direct : « En direct · X passagers » sous le numéro */
+.busmk .busmk-lv { position: absolute; top: 100%; left: 50%; transform: translate(-50%, 3px); background: #fff; color: var(--ink); font: 600 10px/1 'Inter', sans-serif; padding: 3px 6px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.25); white-space: nowrap; }

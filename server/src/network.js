@@ -1,5 +1,5 @@
 import { ATTRIBUTION, DEFAULT_HOURS, DEFAULT_SPEED_KMH, DWELL_SEC, GENERATED_AT, LINES, STOPS } from './data/network.js';
-import { distance, makePolyline } from './geo.js';
+import { distance, makePolyline, project } from './geo.js';
 
 export const stopsById = new Map(STOPS.map((s) => [s.id, s]));
 export const linesById = new Map(LINES.map((l) => [l.id, l]));
@@ -25,6 +25,37 @@ export const stopsOfStation = (stopId) => stationStops.get(stationOf(stopId)) ||
 // Géométrie de chaque ligne dans chaque sens : tracé réel + position de chaque arrêt
 // ---------------------------------------------------------------------------
 export const speedMs = (factor = 1) => ((DEFAULT_SPEED_KMH * 1000) / 3600) * factor;
+
+// Tronçons sans arrêt connu dans un sens (données OSM incomplètes : ex. 770 vers Akéikoi, 8 km
+// sans arrêt entre Treichville et Adjamé) : on reprend les arrêts de l'autre sens de la même ligne
+// qui sont sur le tracé (de l'autre côté de la route, à 40 m au plus).
+const GAP_M = 1500;
+for (const line of LINES) {
+  if (line.directions.length < 2) continue;
+  for (const d of line.directions) {
+    const other = line.directions.find((o) => o.dir !== d.dir);
+    if (!other || !d.shape?.length) continue;
+    const poly = makePolyline(d.shape.map(([lat, lng]) => ({ lat, lng })));
+    const prog = d.stopProgress;
+    const have = new Set(d.stopIds.map(stationOf));
+    const add = [];
+    for (const id of other.stopIds) {
+      const st = stationOf(id);
+      if (have.has(st) || !stopsById.has(id)) continue;
+      const p = project(poly, stopsById.get(id));
+      if (p.offset > 40) continue;
+      const k = prog.findIndex((x) => x > p.progress);
+      if (k <= 0 || prog[k] - prog[k - 1] < GAP_M) continue; // seulement dans un long trou
+      if (p.progress - prog[k - 1] < 150 || prog[k] - p.progress < 150) continue;
+      have.add(st);
+      add.push({ id, prog: Math.round(p.progress) });
+    }
+    if (!add.length) continue;
+    const merged = [...d.stopIds.map((id, i) => ({ id, prog: prog[i] })), ...add].sort((a, b) => a.prog - b.prog);
+    d.stopIds = merged.map((x) => x.id);
+    d.stopProgress = merged.map((x) => x.prog);
+  }
+}
 
 const geometry = new Map(); // `${lineId}:${dir}`
 for (const line of LINES) {

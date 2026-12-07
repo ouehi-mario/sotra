@@ -18,6 +18,7 @@ export const api = {
   lineStatus: (lineId, dir) => request('GET', `/api/lines/${encodeURIComponent(lineId)}/status?dir=${dir}`),
   itinerary: (from, to, at) => request('GET', `/api/itinerary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${at ? `&at=${at}` : ''}`),
   report: (body) => request('POST', '/api/reports', body),
+  detectLine: (trace) => request('POST', '/api/detect-line', { trace }),
   vote: (id, body) => request('POST', `/api/reports/${encodeURIComponent(id)}/vote`, body),
   saveUser: (body) => request('POST', '/api/users', body),
   user: (id) => request('GET', `/api/users/${encodeURIComponent(id)}`),

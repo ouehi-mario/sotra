@@ -389,19 +389,35 @@ export function AppProvider({ children }) {
     setWakeAlert(null);
   }, [network, wakeAlert, location, notify]);
 
-  // « Rappel de partage » : on roule vite le long d'une ligne sans partager
+  // « Tu es dans le 81 ? » : après 2 à 3 min à vitesse de bus (sans partager), la trace GPS est comparée
+  // aux tracés des lignes proches par le serveur. La trace reste dans le téléphone (3 min au plus).
+  const gpsTrace = useRef([]);
   const lastNudge = useRef(0);
+  const refused = useRef(new Map()); // ligne -> refusée jusqu'à
+  const lastDetect = useRef(0);
   useEffect(() => {
-    if (!network || !settings.notif.rappel || trip || !location || location.source !== 'gps') return;
-    if (!(location.speed > 4) || Date.now() - lastNudge.current < 30 * 60_000) return;
-    for (const g of network.geoms.values()) {
-      if (project(g.poly, location).offset < 80) {
-        lastNudge.current = Date.now();
-        notify('rappel', 'Tu es dans un bus ?', `On dirait que tu roules sur la ligne ${g.lineId}. Partage ton trajet pour aider les autres.`);
-        break;
-      }
-    }
-  }, [location, network, trip, settings.notif.rappel, notify]);
+    if (!location || location.source !== 'gps' || trip) { if (trip) gpsTrace.current = []; return; }
+    const now = Date.now();
+    gpsTrace.current = [...gpsTrace.current.filter((p) => now - p.t <= 180_000), { lat: location.lat, lng: location.lng, t: now }];
+    if (!network || !settings.notif.rappel || now - lastNudge.current < 30 * 60_000 || now - lastDetect.current < 30_000) return;
+    const tr = gpsTrace.current;
+    if (tr.length < 6 || now - tr[0].t < 120_000 || distance(tr[0], tr[tr.length - 1]) < 400) return;
+    lastDetect.current = now;
+    api.detectLine(tr).then(({ candidates }) => {
+      const c = (candidates || []).find((x) => (refused.current.get(x.lineId) || 0) < Date.now());
+      if (!c || tripRef.current) return;
+      lastNudge.current = Date.now();
+      const others = candidates.filter((x) => x.lineId !== c.lineId).map((x) => x.lineId);
+      setToast({
+        title: `Tu es dans le ${c.lineId} ?`,
+        body: `On dirait que tu roules sur la ligne ${c.lineId}${others.length ? ` (ou ${others.join(', ')})` : ''}. Partage ton trajet pour aider les autres.`,
+        actions: [
+          { label: `Oui, le ${c.lineId}`, to: `/trajet?line=${encodeURIComponent(c.lineId)}&dir=${c.dir}&auto=1` },
+          { label: 'Non', onClick: () => refused.current.set(c.lineId, Date.now() + 60 * 60_000) }
+        ]
+      });
+    }).catch(() => {});
+  }, [location, network, trip, settings.notif.rappel]);
 
   // --- Trajet partagé ---------------------------------------------------------------------
   const startTrip = useCallback((lineId, dir, destId) => new Promise((resolve, reject) => {
@@ -454,14 +470,48 @@ export function AppProvider({ children }) {
     return () => clearInterval(t);
   }, [trip?.lineId, trip?.dir, trip?.startedAt, settings.locMode, settings.demoStop, network]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Où en est le trajet, vu par le serveur : { dir, currentStop, nextStop, etas, askStillIn, askDir… }
+  const [tripLive, setTripLive] = useState(null);
+  useEffect(() => { if (!trip) setTripLive(null); }, [trip]);
+
   // Envoi de la position au serveur (toutes les 4 s maximum)
   const lastSent = useRef(0);
   useEffect(() => {
     if (!trip || !location) return;
     if (Date.now() - lastSent.current < 4000) return;
     lastSent.current = Date.now();
-    socketRef.current?.emit('trip:pos', { lat: location.lat, lng: location.lng });
-  }, [trip, location]);
+    socketRef.current?.emit('trip:pos', { lat: location.lat, lng: location.lng }, (out) => {
+      if (!out || out.error) return;
+      setTripLive(out);
+      // sens corrigé d'après le GPS : on suit le bon sens, et l'arrêt de descente aussi
+      const t = tripRef.current;
+      if (out.dirChanged && t && out.dir !== t.dir && network) {
+        const g = network.geoms.get(`${t.lineId}:${out.dir}`);
+        const st = network.stopsById.get(t.destId)?.station;
+        const dest = g?.stopIds.find((id) => id === t.destId || network.stopsById.get(id)?.station === st) || g?.stopIds[g.stopIds.length - 1];
+        updateTrip({ dir: out.dir, destId: dest });
+        setToast({ title: 'Sens corrigé', body: `D'après ton GPS, ton bus va vers ${network.stopsById.get(g.stopIds[g.stopIds.length - 1])?.name}.` });
+      }
+    });
+  }, [trip, location]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sens choisi pendant le trajet (quand le GPS hésite)
+  const setTripDir = useCallback((dir) => {
+    const t = tripRef.current;
+    if (!t || !network) return;
+    const g = network.geoms.get(`${t.lineId}:${dir}`);
+    const st = network.stopsById.get(t.destId)?.station;
+    const dest = g?.stopIds.find((id) => id === t.destId || network.stopsById.get(id)?.station === st) || g?.stopIds[g.stopIds.length - 1];
+    updateTrip({ dir, destId: dest });
+    setTripLive((x) => (x ? { ...x, dir, askDir: false } : x));
+    socketRef.current?.emit('trip:dir', { dir });
+  }, [network, updateTrip]);
+
+  // « Oui, je suis toujours dans le bus »
+  const stillIn = useCallback(() => {
+    setTripLive((x) => (x ? { ...x, askStillIn: false } : x));
+    socketRef.current?.emit('trip:still', {});
+  }, []);
 
   // Progression du trajet + réveil avant l'arrêt
   const tripInfo = useMemo(() => {
@@ -500,7 +550,7 @@ export function AppProvider({ children }) {
   const value = {
     uid, network, netError, vehicles, reports, connected, user, refreshUser, favorites, saveFavorites, updateProfile,
     onboarded, finishOnboarding, settings, setSettings, favLines, toggleFavLine,
-    location, locStatus, trip, tripInfo, startTrip, endTrip, updateTrip,
+    location, locStatus, trip, tripInfo, tripLive, stillIn, setTripDir, startTrip, endTrip, updateTrip,
     notifications, notify, toast, setToast, setNotifications, watched, busAlert, setBusAlert, wakeAlert, setWakeAlert, plan, setPlan
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

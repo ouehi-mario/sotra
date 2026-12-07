@@ -11,8 +11,9 @@ import { Server } from 'socket.io';
 import { answer } from './chat.js';
 import { geom, linesById, nearestStops, publicNetwork, resolveRef, stopsById } from './network.js';
 import { planTrip } from './plan.js';
+import { detectLine } from './live.js';
 import {
-  arrivals, cleanReports, computeVehicles, createReport, endTrip, lineStatus, liveRiders, publicReports,
+  arrivals, cleanReports, computeVehicles, confirmStillIn, setRiderDir, createReport, endTrip, lineStatus, liveRiders, publicReports,
   pauseTrip, REPORT_TYPES, setWatchers, startTrip, updateTripPosition, voteReport
 } from './realtime.js';
 import { addPoints, getUser, publicUser, REWARDS, save } from './store.js';
@@ -75,6 +76,13 @@ const liveOnly = (vs) => vs.filter((v) => !v.estimated);
 const compactEstimated = (vs) => ({
   t: Date.now(),
   list: vs.filter((v) => v.estimated).map((v) => [v.lineId, v.dir, v.progress, Math.round(v.speed * 100) / 100, v.id])
+});
+
+// --- Détection de la ligne : « Tu es dans le 81 ? » ---------------------------
+// La trace GPS des 2-3 dernières minutes (envoyée par l'app, jamais gardée) comparée aux tracés.
+app.post('/api/detect-line', (req, res) => {
+  const trace = Array.isArray(req.body?.trace) ? req.body.trace.slice(-120).map((p) => ({ lat: Number(p.lat), lng: Number(p.lng), t: Number(p.t) })) : [];
+  res.json(detectLine(trace));
 });
 
 // --- Signalements -----------------------------------------------------------
@@ -252,6 +260,17 @@ io.on('connection', (socket) => {
 
   socket.on('trip:pos', (data, ack) => {
     const out = updateTripPosition(socket.id, { lat: Number(data?.lat), lng: Number(data?.lng) });
+    if (typeof ack === 'function') ack(out);
+  });
+
+  // « Oui, je suis toujours dans le bus » (après « Tu es toujours dans le 81 ? »)
+  socket.on('trip:still', (_data, ack) => {
+    const out = confirmStillIn(socket.id);
+    if (typeof ack === 'function') ack(out || { ok: false });
+  });
+
+  socket.on('trip:dir', (data, ack) => {
+    const out = setRiderDir(socket.id, data?.dir);
     if (typeof ack === 'function') ack(out);
   });
 

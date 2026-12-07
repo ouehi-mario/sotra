@@ -9,6 +9,7 @@
     "build": "npm run build --prefix client",
     "start": "npm start --prefix server",
     "simulate": "npm run simulate --prefix server",
+    "trace": "npm run trace --prefix server --",
     "import-osm": "npm run import-osm --prefix server --",
     "agents": "npm run agents --prefix server --"
   },
