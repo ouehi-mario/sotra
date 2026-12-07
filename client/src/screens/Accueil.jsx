@@ -219,7 +219,7 @@ export default function Accueil() {
           </section>
 
           {disruption && (
-            <Link to="/carte" className="banner warn">
+            <Link to="/" className="banner warn">
               <Icon name="alert" size={20} color="#7A5300" />
               <div className="grow"><strong>Ligne {disruption.lineId} perturbée</strong> : {disruption.label.toLowerCase()}{disruption.stopName ? ` vers ${disruption.stopName}` : ''}.</div>
             </Link>
@@ -232,14 +232,14 @@ export default function Accueil() {
               return (
                 <div key={s.id} className="card row" style={{ padding: '12px 14px', alignItems: 'center', flexWrap: all ? 'wrap' : 'nowrap' }}>
                   {/* l'arrêt : sur la carte avec tous ses bus */}
-                  <Link to={`/carte?stop=${s.id}`} className="grow" style={{ color: 'var(--ink)', minWidth: 120 }}>
+                  <Link to={`/?stop=${s.id}`} className="grow" style={{ color: 'var(--ink)', minWidth: 120 }}>
                     <div style={{ fontWeight: 600, fontSize: 14 }}>{s.name}</div>
                     <div className="small">à {fmtDist(s.d)} · {Math.max(1, Math.round(s.d / 80))} min à pied</div>
                   </Link>
                   {/* un numéro : cette ligne sur la carte, avec son prochain bus à cet arrêt */}
                   <div className="row" style={{ gap: 6, flexWrap: all ? 'wrap' : 'nowrap', justifyContent: 'flex-end', alignItems: 'flex-start' }}>
                     {(all ? s.lines : s.lines.slice(0, 5)).map((l) => (
-                      <Link key={l.id} to={`/carte?line=${encodeURIComponent(l.id)}&stop=${s.id}`} className="badgelink" aria-label={`Ligne ${l.id} : prochain bus à ${s.name}${etas[s.id]?.[l.id] ? `, dans ${fmtMin(etas[s.id][l.id].etaSec)}` : ''}`}>
+                      <Link key={l.id} to={`/?line=${encodeURIComponent(l.id)}&stop=${s.id}`} className="badgelink" aria-label={`Ligne ${l.id} : prochain bus à ${s.name}${etas[s.id]?.[l.id] ? `, dans ${fmtMin(etas[s.id][l.id].etaSec)}` : ''}`}>
                         <span className="badgeeta">
                           <LineBadge line={l} size="sm" />
                           {/* toujours une ligne de texte sous le numéro, pour que les badges restent alignés */}

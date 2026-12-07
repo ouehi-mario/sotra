@@ -167,7 +167,7 @@ export default function Chat() {
   return (
     <div className="screen">
       <header className="row" style={{ padding: '12px 16px', background: '#fff', borderBottom: '1px solid var(--line)', gap: 10 }}>
-        <Link to="/" className="iconbtn" aria-label="Retour" style={{ color: 'var(--ink)', marginLeft: -10 }}><Icon name="back" /></Link>
+        <Link to="/trajets" className="iconbtn" aria-label="Retour" style={{ color: 'var(--ink)', marginLeft: -10 }}><Icon name="back" /></Link>
         <span style={{ width: 40, height: 40, borderRadius: 12, background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="bus" size={22} color="#fff" />
         </span>
@@ -266,7 +266,7 @@ function ChatCard({ card }) {
           {nb?.occupancy && <> · {nb.occupancy === 'plein' ? 'bus signalé plein' : 'places libres signalées'}</>}
         </div>
         <div className="row" style={{ gap: 8 }}>
-          <Link to={`/carte?line=${first.lineId}&stop=${first.from}`} className="btn sm grow">Voir sur la carte</Link>
+          <Link to={`/?line=${first.lineId}&stop=${first.from}`} className="btn sm grow">Voir sur la carte</Link>
           <Link to={`/itineraire?from=${encodeURIComponent(card.from)}&to=${encodeURIComponent(card.to)}`} className="btn sm ghost grow">Tous les trajets</Link>
         </div>
         {!already && !saved && (
@@ -281,7 +281,7 @@ function ChatCard({ card }) {
   if (card.type === 'line') {
     return (
       <div className="row" style={{ gap: 8 }}>
-        <Link to={`/carte?line=${card.lineId}`} className="btn sm grow">Voir sur la carte</Link>
+        <Link to={`/?line=${card.lineId}`} className="btn sm grow">Voir sur la carte</Link>
         <Link to={`/lignes/${card.lineId}`} className="btn sm ghost grow">Les arrêts</Link>
       </div>
     );
@@ -303,7 +303,7 @@ function ChatCard({ card }) {
         {card.title && <span style={{ fontWeight: 600, fontSize: 14 }}>{card.title}</span>}
         {card.stops.map((s) => (
           // toucher l'arrêt l'ouvre sur la carte, avec les bus qui y arrivent
-          <Link key={s.id} to={`/carte?stop=${s.id}`} className="col" style={{ color: 'var(--ink)', padding: '8px 0', gap: 6, borderTop: '1px solid var(--line)' }}>
+          <Link key={s.id} to={`/?stop=${s.id}`} className="col" style={{ color: 'var(--ink)', padding: '8px 0', gap: 6, borderTop: '1px solid var(--line)' }}>
             <span className="row" style={{ gap: 8 }}>
               <Icon name="pin" size={18} />
               <span className="grow" style={{ fontWeight: 600 }}>{s.name}</span>
@@ -337,7 +337,7 @@ function ChatCard({ card }) {
         {card.arrivals.map((a) => (
           <div key={a.vehicleId} className="row"><LineBadge id={a.lineId} size="sm" /><span className="grow small">{a.estimated ? 'estimé' : 'en direct'}</span><strong>{fmtMin(a.etaSec)}</strong></div>
         ))}
-        <Link to={`/carte?stop=${card.stopId}`} className="btn sm">Voir sur la carte</Link>
+        <Link to={`/?stop=${card.stopId}`} className="btn sm">Voir sur la carte</Link>
       </div>
     );
   }

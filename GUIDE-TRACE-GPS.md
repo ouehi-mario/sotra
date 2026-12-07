@@ -20,7 +20,7 @@ npm run dev          # serveur sur 3001, app sur http://localhost:5173
 | Commande | Ce qu'on doit voir |
 |---|---|
 | `npm run trace -- --ligne 770 --sens 1` | Au début : « sens incertain ». Puis « sens 1 (sûr) » après environ 4 positions, avec un écart au tracé de moins de 10 m. L'arrêt actuel, le prochain arrêt et ses minutes avancent. |
-| `npm run trace -- --ligne 770 --sens 1 --passagers 2` | Sur la carte (`/carte?line=770`) : un seul bus, étiqueté « En direct · 2 passagers », qui glisse le long de la rue. |
+| `npm run trace -- --ligne 770 --sens 1 --passagers 2` | Sur la carte (`/?line=770`, la carte d’accueil) : un seul bus, étiqueté « En direct · 2 passagers », qui glisse le long de la rue. |
 | `npm run trace -- --ligne 770 --sens 1 --mauvais-sens` | Le passager annonce l'autre sens, puis on voit « ← corrigé » après quelques positions. |
 | `npm run trace -- --ligne 770 --sens 1 --hors-trace 10` | Après 10 positions, le passager s'écarte de la rue d'environ 22 m par position, jusqu'à 650 m. Au-delà de 300 m : « → « Tu sembles loin de la ligne » ». Au bout de 2 min : « → « Tu es toujours dans le bus ? » ». |
 | `npm run trace -- --fichier trace.json --ligne 770` | Rejoue un fichier `[{ "lat": 5.30, "lng": -4.01 }, …]`, par exemple une vraie trace exportée d'un téléphone. |
@@ -40,7 +40,7 @@ Pour aller plus vite, utilisez `--pas 1 --vitesse 24` : le temps est accéléré
 
 ## 3 bis. La page « Je suis dans le bus » (`/dans-le-bus`)
 
-On y arrive par le gros bouton de l’accueil, par « Je suis déjà dans le 770 › » (détail d’une ligne, résultats d’itinéraire), ou directement : `http://localhost:5173/dans-le-bus?ligne=770`.
+On y arrive par le gros bouton de l’onglet « Trajets », par « Je suis déjà dans le 770 › » (détail d’une ligne, résultats d’itinéraire), ou directement : `http://localhost:5173/dans-le-bus?ligne=770`.
 
 **Simuler le GPS dans Chrome (ordinateur)**
 1. Ouvrir `http://localhost:5173/dans-le-bus`, puis F12 › Ctrl+Maj+M (vue mobile).

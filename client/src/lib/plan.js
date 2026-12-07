@@ -31,7 +31,7 @@ export function planExpired(p, now = Date.now()) {
 export function tripPath(o) {
   const first = o.legs[0];
   const trajet = o.legs.map((l) => `${l.lineId}:${l.dir}:${l.from}:${l.to}`).join(',');
-  return `/carte?line=${encodeURIComponent(first.lineId)}&stop=${encodeURIComponent(first.from)}&trajet=${encodeURIComponent(trajet)}`;
+  return `/?line=${encodeURIComponent(first.lineId)}&stop=${encodeURIComponent(first.from)}&trajet=${encodeURIComponent(trajet)}`;
 }
 
 /** Les arrêts d'un bus du trajet, de la montée à la descente (comprises). */

@@ -70,8 +70,8 @@ export function LiveDot({ live = true }) {
 
 export function BottomNav() {
   const items = [
-    { to: '/', label: 'Accueil', icon: 'home' },
-    { to: '/carte', label: 'Carte', icon: 'map' },
+    { to: '/', label: 'Carte', icon: 'map' },
+    { to: '/trajets', label: 'Trajets', icon: 'home' },
     { to: '/lignes', label: 'Lignes', icon: 'lines' },
     { to: '/profil', label: 'Profil', icon: 'user' }
   ];

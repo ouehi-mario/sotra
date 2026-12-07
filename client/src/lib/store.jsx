@@ -287,7 +287,7 @@ export function AppProvider({ children }) {
     for (const r of reports) {
       if (Date.now() - r.createdAt > 15 * 60_000) continue;
       if (r.type === 'controleur' && settings.notif.ctrl && r.stopId && watched.stops.has(network.stopsById.get(r.stopId)?.station || r.stopId)) {
-        notify('ctrl', 'Contrôleur sur ton trajet', `Contrôle signalé à ${r.stopName}. Prépare ton ticket.`, `ctrl:${r.id}`, `/carte?stop=${encodeURIComponent(r.stopId)}`);
+        notify('ctrl', 'Contrôleur sur ton trajet', `Contrôle signalé à ${r.stopName}. Prépare ton ticket.`, `ctrl:${r.id}`, `/?stop=${encodeURIComponent(r.stopId)}`);
       }
       if (['bouchon', 'panne', 'inonde'].includes(r.type) && settings.notif.perturb) {
         for (const lineId of watched.lines) {
@@ -315,7 +315,7 @@ export function AppProvider({ children }) {
           (a.atStop || (settings.alertAt === '5min' ? a.etaSec <= 300 : !a.scheduled && a.stopsAway <= Number(settings.alertAt) && a.etaSec <= 600)));
         if (hit) {
           const stop = network.stopsById.get(f.from).name;
-          notify('bus', hit.atStop ? `Le ${hit.lineId} est là !` : 'Ton bus arrive', hit.atStop ? `Il est à ${stop} en ce moment.` : `Le ${hit.lineId} est à ${hit.stopsAway} arrêt${hit.stopsAway > 1 ? 's' : ''} de ${stop}. Arrivée dans ${fmtMin(hit.etaSec)}.`, `bus:${hit.atStop ? 'here:' : ''}${hit.vehicleId}:${f.from}`, `/carte?line=${encodeURIComponent(hit.lineId)}&stop=${encodeURIComponent(f.from)}`, busActions(hit.lineId, hit.dir, f.from));
+          notify('bus', hit.atStop ? `Le ${hit.lineId} est là !` : 'Ton bus arrive', hit.atStop ? `Il est à ${stop} en ce moment.` : `Le ${hit.lineId} est à ${hit.stopsAway} arrêt${hit.stopsAway > 1 ? 's' : ''} de ${stop}. Arrivée dans ${fmtMin(hit.etaSec)}.`, `bus:${hit.atStop ? 'here:' : ''}${hit.vehicleId}:${f.from}`, `/?line=${encodeURIComponent(hit.lineId)}&stop=${encodeURIComponent(f.from)}`, busActions(hit.lineId, hit.dir, f.from));
         }
       }
     };
@@ -332,13 +332,13 @@ export function AppProvider({ children }) {
   // une alerte sur un arrêt de « Mon trajet » mène à « Mon trajet » ; sinon à la carte
   const alertUrl = (lineId, stopId) => (planRef.current?.legs.some((l) => l.lineId === lineId && (l.from === stopId || l.to === stopId))
     ? '/mon-trajet'
-    : `/carte?line=${encodeURIComponent(lineId)}&stop=${encodeURIComponent(stopId)}`);
+    : `/?line=${encodeURIComponent(lineId)}&stop=${encodeURIComponent(stopId)}`);
 
   const busActions = (lineId, dir, stopId) => {
     const leg = planRef.current?.legs.find((l) => l.lineId === lineId && l.from === stopId);
     return [
       { label: `Je monte dans le ${lineId}`, to: `/trajet?line=${encodeURIComponent(lineId)}&dir=${dir}${leg ? `&dest=${encodeURIComponent(leg.to)}` : ''}`, fresh: true },
-      leg ? { label: 'Mon trajet', to: '/mon-trajet' } : { label: 'Voir sur la carte', to: `/carte?line=${encodeURIComponent(lineId)}&stop=${encodeURIComponent(stopId)}` }
+      leg ? { label: 'Mon trajet', to: '/mon-trajet' } : { label: 'Voir sur la carte', to: `/?line=${encodeURIComponent(lineId)}&stop=${encodeURIComponent(stopId)}` }
     ];
   };
 
@@ -387,7 +387,7 @@ export function AppProvider({ children }) {
     // un arrêt avant (à 150 m de l'arrêt précédent), sinon au plus tard à 400 m de l'arrêt
     const prev = wakeAlert.prevStopId && network.stopsById.get(wakeAlert.prevStopId);
     if (d > 400 && !(prev && distance(location, prev) < 150)) return;
-    notify('wake', 'Réveille-toi, ton arrêt arrive !', `Prochain arrêt : ${stop.name}. Prépare-toi à descendre.`, `wakealert:${wakeAlert.stopId}:${wakeAlert.at}`, alertUrl(wakeAlert.lineId, wakeAlert.stopId), [{ label: 'Voir où je suis', to: `/carte?stop=${encodeURIComponent(wakeAlert.stopId)}` }]);
+    notify('wake', 'Réveille-toi, ton arrêt arrive !', `Prochain arrêt : ${stop.name}. Prépare-toi à descendre.`, `wakealert:${wakeAlert.stopId}:${wakeAlert.at}`, alertUrl(wakeAlert.lineId, wakeAlert.stopId), [{ label: 'Voir où je suis', to: `/?stop=${encodeURIComponent(wakeAlert.stopId)}` }]);
     setWakeAlert(null);
   }, [network, wakeAlert, location, notify]);
 

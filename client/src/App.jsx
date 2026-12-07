@@ -17,7 +17,13 @@ import Signaler from './screens/Signaler.jsx';
 import Notifs from './screens/Notifs.jsx';
 import Profil from './screens/Profil.jsx';
 
-const WITH_NAV = ['/', '/carte', '/lignes', '/profil'];
+const WITH_NAV = ['/', '/trajets', '/lignes', '/profil'];
+
+// l'ancienne adresse de la carte (liens partagés, notifications) mène à l'accueil, qui est la carte
+function ToMap() {
+  const loc = useLocation();
+  return <Navigate to={{ pathname: '/', search: loc.search }} replace />;
+}
 
 export default function App() {
   const { onboarded, network, netError } = useApp();
@@ -70,9 +76,10 @@ export default function App() {
           </>
         ) : (
           <>
-            <Route path="/" element={<Accueil />} />
+            <Route path="/" element={<Carte />} />
+            <Route path="/trajets" element={<Accueil />} />
             <Route path="/chat" element={<Chat />} />
-            <Route path="/carte" element={<Carte />} />
+            <Route path="/carte" element={<ToMap />} />
             <Route path="/lignes" element={<Lignes />} />
             <Route path="/lignes/:id" element={<Ligne />} />
             <Route path="/itineraire" element={<Itineraire />} />
