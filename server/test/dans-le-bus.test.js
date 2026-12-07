@@ -1,0 +1,138 @@
+// « Je suis dans le bus » : mauvais numéro, contrôles, un trajet par appareil, points après 3 arrêts,
+// GPS perdu puis rétabli, fin au terminus, marche hors du tracé, reprise après rechargement.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+
+process.env.DB_FILE = path.join(os.tmpdir(), `gbebus-test-dlb-${process.pid}.json`);
+const { pointAt, project } = await import('../src/geo.js');
+const { geom } = await import('../src/network.js');
+const rt = await import('../src/realtime.js');
+
+const LINE = '770';
+const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
+const g = geom(LINE, 1);
+const at = (m) => pointAt(g.poly, m);
+/** Direction (cap en degrés) où l'on s'éloigne vraiment du tracé depuis p : à 600 m, plus de 350 m du tracé. */
+export function awayBearing(p) {
+  for (let b = 0; b < 360; b += 15) {
+    const q = { lat: p.lat + (600 * Math.cos((b * Math.PI) / 180)) / 111_000, lng: p.lng + (600 * Math.sin((b * Math.PI) / 180)) / 111_000 };
+    if (project(g.poly, q).offset > 350) return b;
+  }
+  throw new Error('pas de direction hors du tracé');
+}
+const step = (p, b, m) => ({ lat: p.lat + (m * Math.cos((b * Math.PI) / 180)) / 111_000, lng: p.lng + (m * Math.sin((b * Math.PI) / 180)) / 111_000 });
+const liveOn = (now) => rt.computeVehicles(now).filter((v) => !v.estimated && v.lineId === LINE);
+
+/** n positions toutes les 5 s à 6 m/s depuis start (m) ; renvoie le dernier statut et l'heure suivante. */
+function ride(sid, start, n, t0, speed = 6) {
+  let st = null;
+  for (let k = 0; k < n; k++) st = rt.updateTripPosition(sid, at(start + k * speed * 5), t0 + k * 5000);
+  return { st, t: t0 + n * 5000 };
+}
+
+test('mauvais numéro : message clair', () => {
+  const out = rt.startTrip('dlb-0', { userId: 'test-dlb-user-00', lineId: '9999', dir: null });
+  assert.match(out.error, /n'existe pas/);
+});
+
+test('contrôles : position hors d\'Abidjan, saut impossible, positions trop rapprochées', () => {
+  rt.startTrip('dlb-1', { userId: 'test-dlb-user-01', lineId: LINE, dir: 1 });
+  assert.equal(rt.updateTripPosition('dlb-1', { lat: 48.85, lng: 2.35 }, T0).rejected, 'zone');
+  rt.updateTripPosition('dlb-1', at(1000), T0);
+  assert.equal(rt.updateTripPosition('dlb-1', at(1006), T0 + 500).rejected, 'frequence');
+  assert.equal(rt.updateTripPosition('dlb-1', at(6000), T0 + 5000).rejected, 'vitesse'); // 5 km en 5 s
+  assert.equal(rt.updateTripPosition('dlb-1', at(1030), T0 + 5000).rejected, undefined);
+  rt.endTrip('dlb-1');
+});
+
+test('un seul trajet actif par appareil', () => {
+  rt.startTrip('dlb-2a', { userId: 'test-dlb-user-02', lineId: LINE, dir: 1 });
+  ride('dlb-2a', g.stopProgress[3], 4, T0);
+  const out = rt.startTrip('dlb-2b', { userId: 'test-dlb-user-02', lineId: LINE, dir: 1 }); // 2e onglet
+  assert.ok(out.resumed, 'le même trajet continue');
+  assert.equal(rt.updateTripPosition('dlb-2a', at(g.stopProgress[3] + 200), T0 + 30_000), null, 'l\'ancienne connexion ne compte plus');
+  ride('dlb-2b', g.stopProgress[3] + 120, 3, T0 + 25_000);
+  assert.equal(liveOn(T0 + 40_000).filter((v) => v.dir === 1).length, 1);
+  rt.endTrip('dlb-2b');
+});
+
+test('points : rien avant 3 arrêts parcourus, puis 2 par minute + bonus de fin', () => {
+  // 1 arrêt parcouru, 2 min : aucun point
+  rt.startTrip('dlb-3', { userId: 'test-dlb-user-03', lineId: LINE, dir: 1 }, T0);
+  const s1 = ride('dlb-3', g.stopProgress[1] + 20, 24, T0, 2);
+  assert.equal(s1.st.earned, 0);
+  assert.ok(s1.st.pendingPoints > 0, 'des points en attente');
+  assert.equal(rt.endTrip('dlb-3').earned, 0, 'pas de points sous 3 arrêts');
+  // 4 arrêts et plus : points de partage + bonus
+  rt.startTrip('dlb-4', { userId: 'test-dlb-user-04', lineId: LINE, dir: 1 }, T0);
+  const s2 = ride('dlb-4', g.stopProgress[1] + 20, 36, T0);
+  assert.ok(s2.st.stopsDone >= 3, `arrêts parcourus : ${s2.st.stopsDone}`);
+  assert.ok(s2.st.earned >= 4, `points du partage : ${s2.st.earned}`);
+  const end = rt.endTrip('dlb-4');
+  assert.equal(end.earned, s2.st.earned + 10, 'bonus de fin');
+  assert.ok(end.stops >= 3);
+});
+
+test('GPS perdu puis rétabli : le bus disparaît (plus de position), puis revient au même endroit du tracé', () => {
+  rt.startTrip('dlb-5', { userId: 'test-dlb-user-05', lineId: LINE, dir: 1 });
+  const { t } = ride('dlb-5', g.stopProgress[2], 6, T0);
+  assert.equal(liveOn(t).length, 1);
+  assert.equal(liveOn(t + 70_000).length, 0, 'plus de position depuis 70 s');
+  const back = t + 90_000;
+  const st = rt.updateTripPosition('dlb-5', at(g.stopProgress[2] + 30 * 6 + 90 * 6), back);
+  assert.equal(st.rejected, undefined);
+  assert.equal(st.dir, 1);
+  assert.equal(liveOn(back).length, 1, 'le bus revient');
+  rt.endTrip('dlb-5');
+});
+
+test('fin au terminus', () => {
+  rt.startTrip('dlb-6', { userId: 'test-dlb-user-06', lineId: LINE, dir: 1 });
+  const last = g.stopProgress[g.stopProgress.length - 1];
+  const { st } = ride('dlb-6', last - 120, 6, T0);
+  assert.equal(st.atTerminus, true);
+  assert.equal(st.nextStop, null);
+  rt.endTrip('dlb-6');
+});
+
+test('départ au terminus, sens inconnu : pas de fin automatique', () => {
+  // le départ du sens 1 est le terminus d'arrivée du sens 0 : on ne doit pas croire qu'on est arrivé
+  rt.startTrip('dlb-6b', { userId: 'test-dlb-user-6b', lineId: LINE, dir: null });
+  const { st } = ride('dlb-6b', g.stopProgress[0], 3, T0, 1);
+  assert.equal(st.atTerminus, false);
+  const { st: st2 } = ride('dlb-6b', g.stopProgress[0] + 20, 12, T0 + 20_000);
+  assert.equal(st2.dir, 1);
+  assert.equal(st2.atTerminus, false, 'toujours pas : on roule vers l\'autre terminus');
+  rt.endTrip('dlb-6b');
+});
+
+test('marche hors du tracé pendant 3 min : trajet terminé automatiquement', () => {
+  rt.startTrip('dlb-7', { userId: 'test-dlb-user-07', lineId: LINE, dir: 1 });
+  const { t } = ride('dlb-7', g.stopProgress[2], 4, T0);
+  const p0 = at(g.stopProgress[2] + 20);
+  let st;
+  // descend et s'éloigne à pied (1,2 m/s) : ~250 m du tracé, puis continue à marcher
+  const b = awayBearing(p0);
+  // 1,2 m/s : environ 250 m du tracé en 3,5 min, puis 3 min de plus hors du tracé
+  for (let k = 0; k < 90; k++) st = rt.updateTripPosition('dlb-7', step(p0, b, Math.min(500, 6 * (k + 1))), t + k * 5000);
+  assert.ok(!st.onRoute);
+  assert.equal(st.walkingOff, true);
+  // en bus sur le tracé : jamais
+  rt.endTrip('dlb-7');
+});
+
+test('reprise après rechargement : même trajet, mêmes points', () => {
+  rt.startTrip('dlb-8', { userId: 'test-dlb-user-08', lineId: LINE, dir: null }, T0);
+  const { st, t } = ride('dlb-8', g.stopProgress[1] + 20, 36, T0);
+  assert.equal(st.dir, 1);
+  rt.pauseTrip('dlb-8'); // page rechargée : la connexion se coupe
+  const out = rt.startTrip('dlb-8b', { userId: 'test-dlb-user-08', lineId: LINE, dir: null }, t);
+  assert.ok(out.resumed);
+  assert.equal(out.dir, 1, 'sens gardé');
+  const after = rt.updateTripPosition('dlb-8b', at(g.stopProgress[1] + 20 + 36 * 30), t + 5000);
+  assert.ok(after.earned >= st.earned && st.earned > 0, 'points gardés (et ceux de la minute suivante)');
+  assert.ok(after.stopsDone >= st.stopsDone);
+  rt.endTrip('dlb-8b');
+});

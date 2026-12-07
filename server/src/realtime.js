@@ -14,6 +14,11 @@ const RIDER_TIMEOUT_MS = 60_000; // un passager sans nouvelle position depuis 60
 const MAX_OFFSET_M = 400; // au-delà, le passager n'est pas sur la ligne
 const POINTS_PER_MIN = 2;
 const POINTS_TRIP = 10;
+const MIN_STOPS_FOR_POINTS = 3; // points accordés seulement après 3 arrêts parcourus
+// Abidjan et alentours : une position hors de cette zone n'est pas plausible
+const AREA = { minLat: 4.9, maxLat: 5.8, minLng: -4.6, maxLng: -3.5 };
+const MAX_SPEED_MS = 40; // 144 km/h : au-delà, saut GPS ignoré
+const MIN_INTERVAL_MS = 1500; // au plus une position toutes les 1,5 s
 const POINTS_REPORT = 10;
 const POINTS_CONFIRMED = 2;
 
@@ -30,7 +35,13 @@ export const REPORT_TYPES = {
 // ---------------------------------------------------------------------------
 // État en mémoire
 // ---------------------------------------------------------------------------
-/** socketId -> passager qui partage sa position */
+/**
+ * socketId -> trajet en direct (« live_trip »), gardé en mémoire seulement :
+ * { socketId, userId (identifiant anonyme de l'appareil), lineId, dir, dirChosen, status,
+ *   lat, lng, progress (m depuis le terminus), offset, currentStop, startedAt, t (dernière position),
+ *   history (positions des 3 dernières minutes), stopsDone, earned, helped }.
+ * Les positions brutes disparaissent avec le trajet (fin, ou 2 min après une coupure).
+ */
 const riders = new Map();
 const lastReportAt = new Map(); // userId -> timestamp
 /** userId -> trajet interrompu par une coupure de connexion, en attente de reconnexion */
@@ -40,12 +51,16 @@ const RESUME_WINDOW_MS = 2 * 60_000;
 // ---------------------------------------------------------------------------
 // Passagers (trajets partagés)
 // ---------------------------------------------------------------------------
-export function startTrip(socketId, { userId, lineId, dir }) {
+export function startTrip(socketId, { userId, lineId, dir }, now = Date.now()) {
   // sens : celui choisi par le passager, ou null = détecté d'après son GPS
   const chosen = dir === null || dir === undefined || dir === 'auto' || dir === '' ? null : Number(dir);
-  if (!linesById.has(String(lineId)) || (chosen != null && !geom(String(lineId), chosen))) return { error: 'Ligne inconnue' };
+  if (!linesById.has(String(lineId)) || (chosen != null && !geom(String(lineId), chosen))) return { error: 'Cette ligne n\'existe pas. Vérifie le numéro sur le bus.' };
+  if (linesById.get(String(lineId)).suspended) return { error: `La ligne ${lineId} est suspendue.` };
   const user = getUser(userId);
   if (!user) return { error: 'Utilisateur inconnu' };
+  // un seul trajet actif par appareil : un autre onglet / une ancienne connexion le reprend
+  let other = null;
+  for (const [sid, x] of riders) if (x.userId === user.id && sid !== socketId) { other = x; riders.delete(sid); }
   // Reconnexion pendant un trajet : on reprend le même trajet (même heure de départ,
   // bonus compté une seule fois) au lieu d'en recommencer un.
   const p = paused.get(user.id);
@@ -56,16 +71,26 @@ export function startTrip(socketId, { userId, lineId, dir }) {
     if (p.rider.lineId === String(lineId) && (chosen == null || p.rider.dir === chosen)) resumed = p.rider;
     else finishTrip(p.rider);
   }
+  if (other) {
+    if (!resumed && other.lineId === String(lineId)) resumed = other;
+    else if (other !== resumed) finishTrip(other);
+  }
   riders.set(socketId, {
     socketId,
     userId: user.id,
     lineId: String(lineId),
     dir: chosen ?? resumed?.dir ?? null,
     dirChosen: chosen,
-    startedAt: resumed?.startedAt ?? Date.now(),
-    lastCredit: resumed?.lastCredit ?? Date.now(),
+    startedAt: resumed?.startedAt ?? now,
+    lastCredit: resumed?.lastCredit ?? now,
     history: resumed?.history ?? [],
-    offRouteSince: null
+    offRouteSince: null,
+    status: 'actif',
+    stopSpan: resumed?.stopSpan ?? null, // { dir, first, max } : index des arrêts parcourus
+    stopsDone: resumed?.stopsDone ?? 0,
+    pending: resumed?.pending ?? 0, // points en attente des 3 premiers arrêts
+    earned: resumed?.earned ?? 0,
+    helped: resumed?.helped ?? 0
   });
   return { ok: true, resumed: Boolean(resumed), dir: chosen ?? resumed?.dir ?? null };
 }
@@ -76,24 +101,58 @@ export function startTrip(socketId, { userId, lineId, dir }) {
  */
 export function updateTripPosition(socketId, { lat, lng }, now = Date.now()) {
   const r = riders.get(socketId);
-  if (!r || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (!r) return null;
+  // contrôles : coordonnées plausibles, pas plus d'une position toutes les 1,5 s, pas de saut impossible
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < AREA.minLat || lat > AREA.maxLat || lng < AREA.minLng || lng > AREA.maxLng) {
+    return { error: 'Position hors d\'Abidjan', rejected: 'zone' };
+  }
+  const status = () => ({ ...riderStatus(r, now, { factor: speedFactor(r.lineId) }), ...tripTotals(r) });
+  if (r.t && now - r.t < MIN_INTERVAL_MS) return { ...status(), rejected: 'frequence' };
+  if (r.t && distance(r, { lat, lng }) / ((now - r.t) / 1000) > MAX_SPEED_MS) return { ...status(), rejected: 'vitesse' };
+
   const { dirChanged } = trackPoint(r, { lat, lng }, now);
   const offset = r.offset;
 
-  // Points : 2 par minute de partage
-  if (now - r.lastCredit >= 60_000 && offset < MAX_OFFSET_M) {
+  // arrêts parcourus depuis la montée (dans le sens actuel)
+  const g = geom(r.lineId, r.dir);
+  if (g && offset < MAX_OFFSET_M) {
+    let idx = -1;
+    g.stopProgress.forEach((sp, i) => { if (sp <= r.progress + 40) idx = i; });
+    if (!r.stopSpan || r.stopSpan.dir !== r.dir) r.stopSpan = { dir: r.dir, first: idx, max: idx };
+    r.stopSpan.max = Math.max(r.stopSpan.max, idx);
+    r.stopsDone = Math.max(0, r.stopSpan.max - r.stopSpan.first);
+    r.currentStop = idx >= 0 ? g.stopIds[idx] : null;
+  }
+
+  // Points : 2 par minute de partage, accordés seulement après 3 arrêts parcourus
+  if (now - r.lastCredit >= 60_000) {
     const mins = Math.floor((now - r.lastCredit) / 60_000);
-    const user = getUser(r.userId, false);
-    if (user) {
-      addPoints(user, mins * POINTS_PER_MIN);
-      user.shareSeconds += mins * 60;
-      user.helped += mins * Math.max(1, Math.min(50, watchers - 1));
-      save();
+    if (offset < MAX_OFFSET_M) {
+      r.pending += mins * POINTS_PER_MIN;
+      r.helpedPending = (r.helpedPending || 0) + mins * Math.max(1, Math.min(50, watchers - 1));
+      r.sharePending = (r.sharePending || 0) + mins * 60;
     }
     r.lastCredit += mins * 60_000;
   }
-  return { ...riderStatus(r, now, { factor: speedFactor(r.lineId) }), dirChanged };
+  if (r.pending && r.stopsDone >= MIN_STOPS_FOR_POINTS) {
+    const user = getUser(r.userId, false);
+    if (user) {
+      addPoints(user, r.pending);
+      user.shareSeconds += r.sharePending || 0;
+      user.helped += r.helpedPending || 0;
+      save();
+    }
+    r.earned += r.pending;
+    r.helped += r.helpedPending || 0;
+    r.pending = 0;
+    r.helpedPending = 0;
+    r.sharePending = 0;
+  }
+  return { ...status(), dirChanged };
 }
+
+/** Ce que le trajet a rapporté jusqu'ici. */
+const tripTotals = (r) => ({ stopsDone: r.stopsDone || 0, earned: r.earned || 0, pendingPoints: r.pending || 0, helped: r.helped || 0 });
 
 /** « Oui, je suis toujours dans le bus » : on ne redemande pas avant 2 min. */
 export function confirmStillIn(socketId, now = Date.now()) {
@@ -147,15 +206,22 @@ export function pauseTrip(socketId) {
 function finishTrip(r) {
   const user = getUser(r.userId, false);
   const durationSec = Math.round((Date.now() - r.startedAt) / 1000);
-  let earned = 0;
-  if (user && durationSec >= 120) {
+  r.status = 'fini';
+  let bonus = 0;
+  // trajet compté (et bonus) seulement après au moins 3 arrêts parcourus
+  if (user && (r.stopsDone || 0) >= MIN_STOPS_FOR_POINTS) {
     user.trips += 1;
     addPoints(user, POINTS_TRIP);
     track('trips', r.userId);
     trackLine(r.lineId, r.userId);
-    earned = POINTS_TRIP;
+    bonus = POINTS_TRIP;
   }
-  return { durationSec, earned };
+  const out = { durationSec, earned: (r.earned || 0) + bonus, bonus, helped: r.helped || 0, stops: r.stopsDone || 0 };
+  // vie privée : les positions brutes sont effacées à la fin du trajet
+  r.history = [];
+  delete r.lat;
+  delete r.lng;
+  return out;
 }
 
 /** Passagers qui partagent leur position en ce moment. */

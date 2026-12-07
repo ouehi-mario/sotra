@@ -704,7 +704,8 @@ export function publicNetwork() {
         stopIds: d.stopIds,
         stopProgress: d.stopProgress,
         shape: d.shape,
-        length: d.length
+        length: d.length,
+        speedKmh: Math.round(((geom(l.id, d.dir)?.speed || speedMs()) * 3.6) * 10) / 10 // vitesse moyenne (bus estimé quand le GPS manque)
       }))
     }))
   };

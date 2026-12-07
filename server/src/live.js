@@ -7,6 +7,8 @@ import { allGeometries, geom, linesById, stopsById } from './network.js';
 
 export const OFF_ROUTE_M = 200; // au-delà, la position n'est plus sur le tracé
 export const OFF_ROUTE_ASK_MS = 2 * 60_000; // hors du tracé depuis 2 min : « Tu es toujours dans le 81 ? »
+export const FAR_M = 300; // « Tu sembles loin de la ligne 81. Tu es sûr du numéro ? »
+export const WALK_END_MS = 3 * 60_000; // hors du tracé à vitesse de marche pendant 3 min : trajet terminé
 export const HISTORY_MS = 3 * 60_000; // vitesse lissée sur les 3 dernières minutes
 const DIR_MIN_M = 60; // déplacement minimal pour décider du sens
 const AT_STOP_M = 40; // « à l'arrêt » à moins de 40 m de sa position sur le tracé
@@ -114,6 +116,19 @@ export function riderStatus(r, now = Date.now(), { factor = 1, count = 5 } = {})
     }
   }
   const off = r.offRouteSince ? now - r.offRouteSince : 0;
+  // vitesse au sol (sans le tracé) sur la dernière minute : marche ou bus ?
+  const recent = (r.history || []).filter((x) => now - x.t <= 60_000);
+  let ground = null;
+  if (recent.length >= 2 && recent[recent.length - 1].t - recent[0].t >= 20_000) {
+    let m = 0;
+    for (let i = 1; i < recent.length; i++) m += distance(recent[i - 1], recent[i]);
+    ground = m / ((recent[recent.length - 1].t - recent[0].t) / 1000);
+  }
+  const lastSp = g.stopProgress[g.stopProgress.length - 1];
+  // terminus atteint : sens connu ET on y est arrivé en roulant (pas juste parti du terminus de l'autre sens)
+  const arrived = Boolean(r.dirSure || r.dirChosen != null)
+    && p >= lastSp - AT_STOP_M
+    && (r.history || []).some((x) => x.proj[r.dir] && x.proj[r.dir].progress < lastSp - AT_STOP_M - 60);
   return {
     lineId: r.lineId,
     dir: r.dir,
@@ -128,6 +143,9 @@ export function riderStatus(r, now = Date.now(), { factor = 1, count = 5 } = {})
     speedMeasured: Boolean(measured),
     etas,
     askStillIn: off >= OFF_ROUTE_ASK_MS,
+    far: r.offset > FAR_M,
+    atTerminus: arrived,
+    walkingOff: off >= WALK_END_MS && ground != null && ground < 2.5,
     // sens inconnu (le passager ne l'a pas donné) et toujours incertain après 1 min de trajet
     askDir: r.dirChosen == null && !r.dirSure && (r.history?.length || 0) >= 2 && now - r.history[0].t >= 60_000
   };

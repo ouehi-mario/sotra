@@ -38,13 +38,21 @@ const fromFile = file ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
 const noise = () => (Math.random() - 0.5) * 16 / 111_000;
 let progress = g.stopProgress[Math.min(fromIdx, g.stopIds.length - 1)];
 let k = 0;
+let offM = 0;
 const nextPoint = () => {
   if (fromFile) return k < fromFile.length ? fromFile[k] : null;
   if (progress > g.poly.length) return null;
   const p = pointAt(g.poly, progress);
   progress += speed * stepS;
-  const off = offAfter && k >= Number(offAfter) ? 0.006 : 0; // ~650 m à côté du tracé
-  return { lat: p.lat + noise() + off, lng: p.lng + noise() };
+  // on s’écarte peu à peu, perpendiculairement à la rue (≈ 22 m par position, jusqu’à ≈ 650 m) :
+  // un saut serait refusé comme trop rapide
+  if (!offAfter || k < Number(offAfter)) return { lat: p.lat + noise(), lng: p.lng + noise() };
+  offM = Math.min(650, offM + 22);
+  const h = ((p.heading ?? 0) + 90) * Math.PI / 180; // à droite de la rue
+  return {
+    lat: p.lat + (offM * Math.cos(h)) / 111_000 + noise(),
+    lng: p.lng + (offM * Math.sin(h)) / (111_000 * Math.cos(p.lat * Math.PI / 180)) + noise()
+  };
 };
 
 const announced = wrong ? (line.directions.find((d) => d.dir !== dir)?.dir ?? dir) : null; // null = sens détecté
@@ -75,6 +83,8 @@ setTimeout(() => {
       const q = { lat: pt.lat + i * 0.0001, lng: pt.lng };
       s.emit('trip:pos', q, (st) => {
         if (i || !st) return;
+        if (st.rejected) { console.log(`#${String(k).padStart(3)} · position refusée (${st.rejected})`); return; }
+        if (st.error) { console.log(`#${String(k).padStart(3)} · ${st.error}`); return; }
         const eta = st.etas?.[0];
         console.log([
           `#${String(k).padStart(3)}`,
@@ -84,7 +94,10 @@ setTimeout(() => {
           `prochain : ${name(st.nextStop)}${eta ? ` dans ${Math.max(0, Math.round(eta.etaSec / 60))} min` : ''}`,
           `${st.speed} m/s${st.speedMeasured ? ' mesurée' : ' (moyenne)'}`,
           st.askStillIn ? '→ « Tu es toujours dans le bus ? »' : '',
-          st.askDir ? '→ sens demandé' : ''
+          st.askDir ? '→ sens demandé' : '',
+          st.far ? '→ « Tu sembles loin de la ligne »' : '',
+          st.stopsDone != null ? `${st.stopsDone} arrêt(s) · +${st.earned} pts` : '',
+          st.atTerminus ? '→ terminus : fin automatique' : ''
         ].filter(Boolean).join(' · '));
       });
     });

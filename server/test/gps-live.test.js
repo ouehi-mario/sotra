@@ -85,17 +85,23 @@ test('hors du tracé plus de 2 min : « Tu es toujours dans le bus ? », puis pl
   const g = geom(LINE, 1);
   replay(sid, { dir: 1, start: g.stopProgress[2], n: 6 }); // sur le tracé
   const t1 = T0 + 30_000;
+  // il s'éloigne peu à peu du tracé (25 m toutes les 5 s, jusqu'à ~650 m) : un vrai déplacement, pas un saut
+  const p0 = pointAt(g.poly, g.stopProgress[2] + 150);
+  let bear = 0;
+  for (let b = 0; b < 360; b += 15) { const q = { lat: p0.lat + (600 * Math.cos((b * Math.PI) / 180)) / 111_000, lng: p0.lng + (600 * Math.sin((b * Math.PI) / 180)) / 111_000 }; if (project(g.poly, q).offset > 350) { bear = b; break; } }
+  const away = (k) => { const m = Math.min(650, 25 * (k + 1)); return { lat: p0.lat + (m * Math.cos((bear * Math.PI) / 180)) / 111_000, lng: p0.lng + (m * Math.sin((bear * Math.PI) / 180)) / 111_000 }; };
   let st;
-  for (let k = 0; k <= 26; k++) st = rt.updateTripPosition(sid, { lat: pointAt(g.poly, 1500).lat + 0.006, lng: pointAt(g.poly, 1500).lng }, t1 + k * 5000); // ~650 m à côté
+  for (let k = 0; k <= 34; k++) st = rt.updateTripPosition(sid, away(k), t1 + k * 5000);
   assert.equal(st.onRoute, false);
+  assert.ok(st.far, '« Tu sembles loin de la ligne »');
   assert.equal(st.askStillIn, true, 'question posée après 2 min');
-  rt.confirmStillIn(sid, t1 + 26 * 5000);
-  st = rt.riderState(sid, t1 + 27 * 5000);
+  rt.confirmStillIn(sid, t1 + 34 * 5000);
+  st = rt.riderState(sid, t1 + 35 * 5000);
   assert.equal(st.askStillIn, false, 'pas redemandé tout de suite');
   // court écart (< 2 min) : pas de question
   const sid2 = 'sock-gps-5';
   rt.startTrip(sid2, { userId: 'test-gps-user-05', lineId: LINE, dir: 1 });
-  for (let k = 0; k < 10; k++) st = rt.updateTripPosition(sid2, { lat: pointAt(g.poly, 1500).lat + 0.006, lng: pointAt(g.poly, 1500).lng }, T0 + k * 5000);
+  for (let k = 0; k < 14; k++) st = rt.updateTripPosition(sid2, away(k), T0 + k * 5000);
   assert.equal(st.askStillIn, false);
   rt.endTrip(sid);
   rt.endTrip(sid2);
