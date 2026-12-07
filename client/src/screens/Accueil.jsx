@@ -160,6 +160,10 @@ export default function Accueil() {
             </button>
           </form>
 
+          <Link to="/dans-le-bus" className="btn lg block accent dlb-home">
+            <Icon name="bus" size={22} /> {trip ? `Tu es dans le ${trip.lineId} · voir le trajet` : 'Je suis dans le bus'}
+          </Link>
+
           <Link to="/chat" className="btn ghost block" style={{ gap: 8 }}>
             <Icon name="chat" size={18} /> Pose une question à l'assistant
           </Link>

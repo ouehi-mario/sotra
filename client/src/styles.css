@@ -299,3 +299,39 @@ select.input { appearance: auto; }
 
 /* Bus en direct : « En direct · X passagers » sous le numéro */
 .busmk .busmk-lv { position: absolute; top: 100%; left: 50%; transform: translate(-50%, 3px); background: #fff; color: var(--ink); font: 600 10px/1 'Inter', sans-serif; padding: 3px 6px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.25); white-space: nowrap; }
+
+/* « Je suis dans le bus » (/dans-le-bus) : gros boutons, fort contraste, une main */
+.dlb-home { font-size: 18px; }
+.dlb-inline { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 700; font-size: 14px; color: var(--accent-text); }
+.dlb { gap: 14px; }
+.dlb-title { font: 700 26px/1.15 'Space Grotesk', sans-serif; margin: 6px 0 0; color: var(--ink); }
+.dlb-input { height: 76px; width: 100%; border-radius: 18px; border: 3px solid var(--ink); background: #fff; padding: 0 18px; font: 700 44px/1 'Space Grotesk', sans-serif; letter-spacing: 2px; color: var(--ink); text-align: center; }
+.dlb-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px rgba(232,89,12,.2); }
+.dlb-line { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 14px; border-radius: 16px; border: 2px solid var(--line2); background: #fff; text-align: left; color: var(--ink); cursor: pointer; }
+.dlb-line.on { border-color: var(--ink); }
+.dlb-line-name { font-weight: 600; font-size: 15px; line-height: 1.3; }
+.dlb-go { font-weight: 700; font-size: 14px; color: var(--accent-text); white-space: nowrap; }
+.dlb-near { display: flex; flex-wrap: wrap; gap: 10px; }
+.dlb-chip { min-width: 56px; min-height: 52px; padding: 6px 8px; border-radius: 14px; border: 2px solid var(--line2); background: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.dlb-ride { background: var(--bg); }
+.dlb-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--ink); color: #fff; flex-shrink: 0; }
+.dlb-dest { font: 700 17px/1.2 'Space Grotesk', sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dlb-live { font-size: 13px; color: #E8EAED; display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.dlb-live .dot { width: 8px; height: 8px; border-radius: 4px; background: #34D399; }
+.dlb-live .dot.est { background: #FBBF24; }
+.dlb-points { font: 700 18px 'Space Grotesk', sans-serif; color: #FDBA74; white-space: nowrap; }
+.dlb-points span { font-size: 12px; font-weight: 600; }
+.dlb-map { position: relative; height: 40vh; min-height: 220px; flex-shrink: 0; }
+.dlb-recenter { position: absolute; right: 12px; bottom: 12px; z-index: 500; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+.dlb-credit { position: absolute; left: 8px; bottom: 4px; z-index: 500; }
+.dlb-bus { height: 26px; min-width: 36px; font-size: 14px; border-width: 2px; box-shadow: 0 0 0 5px rgba(232,89,12,.25), 0 2px 6px rgba(0,0,0,.35); }
+.dlb-list { flex: 1; }
+.dlb-keep { display: flex; align-items: center; gap: 6px; }
+.dlb-pick { height: 44px; align-self: flex-start; }
+.dlb-actions { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid var(--line); flex-shrink: 0; }
+.dlb-actions .btn { min-height: 48px; }
+.dlb-end { align-items: stretch; gap: 14px; padding-top: 48px; }
+.dlb-check { width: 84px; height: 84px; border-radius: 42px; background: #16A34A; display: flex; align-items: center; justify-content: center; align-self: center; }
+.dlb-thanks { font-size: 18px; text-align: center; margin: 0; line-height: 1.4; }
+.dlb-ask { display: flex; flex-direction: column; gap: 8px; padding: 0 14px; flex-shrink: 0; max-height: 45vh; overflow-y: auto; }
+.dlb-ask:not(:empty) { padding: 10px 14px 0; }

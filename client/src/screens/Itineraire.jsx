@@ -183,6 +183,7 @@ export default function Itineraire() {
                   </button>
                   <button className="btn sm ghost" onClick={() => share(o)} aria-label="Partager ce trajet sur WhatsApp">Partager</button>
                 </div>
+                {!later && <Link to={`/dans-le-bus?ligne=${encodeURIComponent(first.lineId)}`} className="dlb-inline"><Icon name="bus" size={16} /> Je suis déjà dans le {first.lineId} ›</Link>}
               </div>
             );
           })}

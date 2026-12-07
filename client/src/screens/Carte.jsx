@@ -6,6 +6,7 @@ import { Icon, LineBadge, LiveDot, REPORT_ICONS, REPORT_TINTS } from '../compone
 import { api } from '../lib/api.js';
 import { ago, distance, fmtMin, norm, pointAt } from '../lib/geo.js';
 import { canBoard } from '../lib/board.js';
+import SmoothBus from '../components/SmoothBus.jsx';
 import { stopIndex, useApp } from '../lib/store.jsx';
 
 const ABIDJAN = [5.335, -4.02];
@@ -35,36 +36,6 @@ function busIcon(v, arriving = false) {
   return L.divIcon({ className: '', html, iconSize: [0, 0], iconAnchor: [0, 0] });
 }
 
-/**
- * Bus qui glisse le long du tracé entre deux positions reçues (pas de saut) : on anime la distance
- * parcourue depuis le terminus, et le marqueur suit la rue. Un grand écart (autre bus, retour au terminus) : on saute.
- */
-function SmoothBus({ v, icon, zIndexOffset, onClick }) {
-  const { network } = useApp();
-  const ref = useRef(null);
-  const g = network.geoms.get(`${v.lineId}:${v.dir}`);
-  const [start] = useState(() => [v.lat, v.lng]);
-  const anim = useRef({ prog: v.progress, from: v.progress, to: v.progress, t0: 0 });
-  useEffect(() => {
-    const a = anim.current;
-    if (!g || !Number.isFinite(v.progress)) { ref.current?.setLatLng([v.lat, v.lng]); return undefined; }
-    a.from = Math.abs(v.progress - a.prog) > 1500 || v.progress < a.prog - 50 ? v.progress : a.prog;
-    a.to = v.progress;
-    a.t0 = performance.now();
-    const ms = v.estimated ? 2000 : 2200; // un peu plus que l'intervalle d'envoi : le mouvement ne s'arrête pas
-    let raf = 0;
-    const step = (now) => {
-      const k = Math.min(1, (now - a.t0) / ms);
-      a.prog = a.from + (a.to - a.from) * k;
-      const p = pointAt(g.poly, a.prog);
-      ref.current?.setLatLng([p.lat, p.lng]);
-      if (k < 1) raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [v.progress, g]); // eslint-disable-line react-hooks/exhaustive-deps
-  return <Marker ref={ref} position={start} icon={icon} zIndexOffset={zIndexOffset} eventHandlers={{ click: onClick }} />;
-}
 
 function reportIcon(r) {
   const ctrl = r.type === 'controleur';
@@ -267,7 +238,7 @@ export default function Carte() {
             </CircleMarker>
           ))}
           {shownBuses.map((v) => (
-            <SmoothBus key={v.id} v={v} icon={busIcon(v, arrivingIds.has(v.id))} zIndexOffset={arrivingIds.has(v.id) ? 700 : v.estimated ? 0 : 500} onClick={() => setSelectedBus(v.id)} />
+            <SmoothBus key={v.id} g={network.geoms.get(`${v.lineId}:${v.dir}`)} progress={v.progress} lat={v.lat} lng={v.lng} ms={v.estimated ? 2000 : 2200} icon={busIcon(v, arrivingIds.has(v.id))} zIndexOffset={arrivingIds.has(v.id) ? 700 : v.estimated ? 0 : 500} onClick={() => setSelectedBus(v.id)} />
           ))}
           {reports.map((r) => (
             <Marker key={r.id} position={[r.lat, r.lng]} icon={reportIcon(r)} zIndexOffset={r.type === 'controleur' ? 800 : 300}>

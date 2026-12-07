@@ -82,6 +82,9 @@ export default function Ligne() {
             <svg width="22" height="22" viewBox="0 0 24 24" fill={fav ? '#E8590C' : 'none'} stroke={fav ? '#E8590C' : '#17181A'} strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9L12 3z" /></svg>
           </button>
         </div>
+        {!line.suspended && !inThisBus && (
+          <Link to={`/dans-le-bus?ligne=${encodeURIComponent(line.id)}`} className="dlb-inline"><Icon name="bus" size={16} /> Je suis déjà dans le {line.id} ›</Link>
+        )}
         {line.suspended && (
           <div className="banner warn"><Icon name="alert" size={18} /><span><strong>Ligne suspendue</strong>{line.suspended.since ? ` depuis le ${new Date(`${line.suspended.since}T12:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}` : ''} : {line.suspended.reason}. Elle n'est proposée dans aucun itinéraire.</span></div>
         )}

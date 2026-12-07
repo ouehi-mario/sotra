@@ -12,6 +12,7 @@ import Ligne from './screens/Ligne.jsx';
 import Itineraire from './screens/Itineraire.jsx';
 import MonTrajet from './screens/MonTrajet.jsx';
 import Trajet from './screens/Trajet.jsx';
+import DansLeBus from './screens/DansLeBus.jsx';
 import Signaler from './screens/Signaler.jsx';
 import Notifs from './screens/Notifs.jsx';
 import Profil from './screens/Profil.jsx';
@@ -77,6 +78,7 @@ export default function App() {
             <Route path="/itineraire" element={<Itineraire />} />
             <Route path="/mon-trajet" element={<MonTrajet />} />
             <Route path="/trajet" element={<Trajet />} />
+            <Route path="/dans-le-bus" element={<DansLeBus />} />
             <Route path="/signaler" element={<Signaler />} />
             <Route path="/notifications" element={<Notifs />} />
             <Route path="/profil" element={<Profil />} />

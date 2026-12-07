@@ -98,7 +98,7 @@ export function AppProvider({ children }) {
           for (const d of l.directions) {
             // tracé réel de la ligne (rues), position de chaque arrêt en mètres depuis le départ
             const poly = makePolyline(d.shape.map(([lat, lng]) => ({ lat, lng })));
-            geoms.set(`${l.id}:${d.dir}`, { lineId: l.id, dir: d.dir, label: d.label, stopIds: d.stopIds, poly, stopProgress: d.stopProgress, shape: d.shape });
+            geoms.set(`${l.id}:${d.dir}`, { lineId: l.id, dir: d.dir, label: d.label, stopIds: d.stopIds, poly, stopProgress: d.stopProgress, shape: d.shape, speed: (d.speedKmh || 18) / 3.6 });
           }
         }
         // une seule entrée par station (les arrêts de même nom des deux côtés de la route)
@@ -212,8 +212,10 @@ export function AppProvider({ children }) {
         setLocStatus('ok');
         setLocation({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy, speed: p.coords.speed, source: 'gps', t: Date.now() });
       },
-      () => {
-        setLocStatus('denied');
+      (err) => {
+        // pendant un trajet, une coupure du GPS ne ramène pas à la position de démo
+        if (tripRef.current && err?.code !== 1) { setLocStatus('lost'); return; }
+        setLocStatus(err?.code === 1 ? 'denied' : 'lost');
         demo();
       },
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 }
@@ -420,18 +422,29 @@ export function AppProvider({ children }) {
   }, [location, network, trip, settings.notif.rappel]);
 
   // --- Trajet partagé ---------------------------------------------------------------------
-  const startTrip = useCallback((lineId, dir, destId) => new Promise((resolve, reject) => {
+  const startTrip = useCallback((lineId, dir, destId, opts = {}) => new Promise((resolve, reject) => {
     const s = socketRef.current;
-    if (!s?.connected) return reject(new Error('Pas de connexion au serveur'));
-    s.emit('trip:start', { userId: uid, lineId, dir }, (out) => {
+    if (!s?.connected) return reject(new Error('Pas de connexion au serveur. Vérifie ta connexion internet.'));
+    const auto = dir == null; // sens détecté par le GPS
+    const timer = setTimeout(() => reject(new Error('Le serveur ne répond pas.')), 10_000);
+    s.emit('trip:start', { userId: uid, lineId, dir: auto ? null : dir }, (out) => {
+      clearTimeout(timer);
       if (out?.error) return reject(new Error(out.error));
-      const g = network.geoms.get(`${lineId}:${dir}`);
-      const t = { lineId, dir, destId: destId || g.stopIds[g.stopIds.length - 1], startedAt: Date.now(), woke: false, wake: true };
+      // en attendant le GPS : le sens dont le tracé passe le plus près de moi
+      let d = auto ? out.dir : dir;
+      if (d == null) {
+        const line = network.linesById.get(lineId);
+        const loc = locationRef.current;
+        d = loc ? [...line.directions].sort((a, b) => project(network.geoms.get(`${lineId}:${a.dir}`).poly, loc).offset - project(network.geoms.get(`${lineId}:${b.dir}`).poly, loc).offset)[0].dir : line.directions[0].dir;
+      }
+      const g = network.geoms.get(`${lineId}:${d}`);
+      const t = { lineId, dir: d, auto, destId: destId || g.stopIds[g.stopIds.length - 1], startedAt: Date.now(), woke: false, wake: !opts.noWake, ...opts };
       store('gb_trip', t);
       setTrip(t);
       resolve(t);
     });
   }), [uid, network]);
+  const locationRef = useRef(null);
 
   const endTrip = useCallback(() => new Promise((resolve) => {
     const s = socketRef.current;
@@ -475,25 +488,38 @@ export function AppProvider({ children }) {
   useEffect(() => { if (!trip) setTripLive(null); }, [trip]);
 
   // Envoi de la position au serveur (toutes les 4 s maximum)
-  const lastSent = useRef(0);
+  const lastSent = useRef({ t: 0, at: null });
+  locationRef.current = location;
+  const [beat, setBeat] = useState(0);
+  useEffect(() => {
+    if (!trip) return undefined;
+    const t = setInterval(() => setBeat((n) => n + 1), 10_000); // au moins toutes les 10 s
+    return () => clearInterval(t);
+  }, [trip]);
   useEffect(() => {
     if (!trip || !location) return;
-    if (Date.now() - lastSent.current < 4000) return;
-    lastSent.current = Date.now();
+    const now = Date.now();
+    const dt = now - lastSent.current.t;
+    const moved = lastSent.current.at ? distance(lastSent.current.at, location) : Infinity;
+    // GPS figé depuis plus de 30 s : rien à envoyer (le bus passe en « Estimé »)
+    if (location.source === 'gps' && location.t && now - location.t > 30_000) return;
+    if (!(dt >= 5000 || (moved >= 30 && dt >= 2000))) return;
+    lastSent.current = { t: now, at: { lat: location.lat, lng: location.lng } };
     socketRef.current?.emit('trip:pos', { lat: location.lat, lng: location.lng }, (out) => {
       if (!out || out.error) return;
       setTripLive(out);
       // sens corrigé d'après le GPS : on suit le bon sens, et l'arrêt de descente aussi
       const t = tripRef.current;
-      if (out.dirChanged && t && out.dir !== t.dir && network) {
+      if (t && network && out.dir != null && out.dir !== t.dir && (out.dirChanged || (t.auto && out.dirSure))) {
         const g = network.geoms.get(`${t.lineId}:${out.dir}`);
         const st = network.stopsById.get(t.destId)?.station;
         const dest = g?.stopIds.find((id) => id === t.destId || network.stopsById.get(id)?.station === st) || g?.stopIds[g.stopIds.length - 1];
-        updateTrip({ dir: out.dir, destId: dest });
-        setToast({ title: 'Sens corrigé', body: `D'après ton GPS, ton bus va vers ${network.stopsById.get(g.stopIds[g.stopIds.length - 1])?.name}.` });
+        const userDest = t.destId !== network.geoms.get(`${t.lineId}:${t.dir}`)?.stopIds.slice(-1)[0];
+        updateTrip({ dir: out.dir, destId: userDest ? dest : g.stopIds[g.stopIds.length - 1] });
+        if (out.dirChanged) setToast({ title: 'Sens corrigé', body: `D'après ton GPS, ton bus va vers ${network.stopsById.get(g.stopIds[g.stopIds.length - 1])?.name}.` });
       }
     });
-  }, [trip, location]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [trip, location, beat]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sens choisi pendant le trajet (quand le GPS hésite)
   const setTripDir = useCallback((dir) => {
@@ -540,10 +566,11 @@ export function AppProvider({ children }) {
 
   useEffect(() => {
     if (!trip || !tripInfo || trip.woke || !settings.notif.wake || !trip.wake) return;
-    if (tripInfo.remaining.length <= 1) {
+    const before = trip.wakeBefore || 1;
+    if (tripInfo.remaining.length <= before) {
       updateTrip({ woke: true });
       const name = network.stopsById.get(trip.destId)?.name;
-      notify('wake', 'Réveille-toi, ton arrêt arrive !', `Prochain arrêt : ${name}. Prépare-toi à descendre.`);
+      notify('wake', 'Réveille-toi, ton arrêt arrive !', before > 1 && tripInfo.remaining.length > 1 ? `Plus que ${tripInfo.remaining.length} arrêts avant ${name}. Prépare-toi à descendre.` : `Prochain arrêt : ${name}. Prépare-toi à descendre.`);
     }
   }, [trip, tripInfo, settings.notif.wake, network, notify, updateTrip]);
 
