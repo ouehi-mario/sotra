@@ -5,7 +5,7 @@ import {
 } from './network.js';
 import { clusterByProgress, riderStatus, smoothedSpeed, trackPoint } from './live.js';
 import { track, trackLine } from './stats.js';
-import { addPoints, getUser, reports as storedReports, save, setReports } from './store.js';
+import { addPoints, getUser, isEstablished, reports as storedReports, save, setReports } from './store.js';
 
 // ---------------------------------------------------------------------------
 // Paramètres
@@ -44,6 +44,9 @@ export const REPORT_TYPES = {
  */
 const riders = new Map();
 const lastReportAt = new Map(); // userId -> timestamp
+const REPORTS_PAID_PER_DAY = 5; // signalements récompensés par jour et par compte
+const CONFIRMS_PAID_PER_REPORT = 5; // confirmations qui rapportent des points à l'auteur, par signalement
+const inArea = (lat, lng) => lat >= AREA.minLat && lat <= AREA.maxLat && lng >= AREA.minLng && lng <= AREA.maxLng;
 /** userId -> trajet interrompu par une coupure de connexion, en attente de reconnexion */
 const paused = new Map();
 const RESUME_WINDOW_MS = 2 * 60_000;
@@ -277,6 +280,7 @@ export function createReport({ userId, type, lat, lng, lineId, dir, detail }) {
   if (!user) return { error: 'Utilisateur inconnu' };
   if (!REPORT_TYPES[type]) return { error: 'Type de signalement inconnu' };
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { error: 'Position manquante' };
+  if (!inArea(lat, lng)) return { error: 'Position hors d\'Abidjan' };
   if (now - (lastReportAt.get(user.id) || 0) < 30_000) return { error: 'Attends 30 secondes entre deux signalements' };
 
   // Même type déjà signalé à moins de 150 m : on le confirme au lieu d'en créer un autre
@@ -317,9 +321,13 @@ export function createReport({ userId, type, lat, lng, lineId, dir, detail }) {
   setReports([...storedReports(), report]);
   lastReportAt.set(user.id, now);
   user.reports += 1;
-  addPoints(user, POINTS_REPORT);
+  // points : seulement les premiers signalements du jour (au-delà, ils comptent mais ne rapportent rien)
+  const day = new Date(now).toISOString().slice(0, 10);
+  if (user.reportDay?.day !== day) user.reportDay = { day, n: 0 };
+  user.reportDay.n += 1;
+  const earned = user.reportDay.n <= REPORTS_PAID_PER_DAY ? addPoints(user, POINTS_REPORT, now) : 0;
   track('reports', user.id);
-  return { ok: true, report: publicReport(report), earned: POINTS_REPORT };
+  return { ok: true, report: publicReport(report), earned };
 }
 
 const publicReport = ({ voters, userId, ...r }) => r;
@@ -338,8 +346,13 @@ export function voteReport({ userId, reportId, still }) {
     r.confirms += 1;
     // prolonge la durée de vie, sans dépasser 2 fois la durée normale
     r.expiresAt = Math.min(Date.now() + ttl, r.createdAt + 2 * ttl, Math.max(r.expiresAt, Date.now() + ttl / 2));
+    // l'auteur n'est récompensé que par des comptes établis (pas par des faux comptes créés à la chaîne),
+    // et au plus CONFIRMS_PAID_PER_REPORT fois par signalement
     const author = getUser(r.userId, false);
-    if (author) addPoints(author, POINTS_CONFIRMED);
+    if (author && author.id !== user.id && isEstablished(user) && (r.paidConfirms || 0) < CONFIRMS_PAID_PER_REPORT) {
+      r.paidConfirms = (r.paidConfirms || 0) + 1;
+      addPoints(author, POINTS_CONFIRMED);
+    }
   } else {
     r.denies += 1;
     if (r.denies >= 2 && r.denies > r.confirms) {
@@ -348,7 +361,7 @@ export function voteReport({ userId, reportId, still }) {
       if (author) author.trust = Math.max(0.2, author.trust - 0.1);
     }
   }
-  addPoints(user, 1);
+  if (isEstablished(user)) addPoints(user, 1);
   track('votes', user.id);
   setReports(list);
   return { ok: true, report: publicReport(r) };

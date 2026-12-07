@@ -16,7 +16,7 @@ import {
   arrivals, cleanReports, computeVehicles, confirmStillIn, setRiderDir, createReport, endTrip, lineStatus, liveRiders, publicReports,
   pauseTrip, REPORT_TYPES, setWatchers, startTrip, updateTripPosition, voteReport
 } from './realtime.js';
-import { addPoints, getUser, publicUser, REWARDS, save } from './store.js';
+import { addPoints, getUser, isEstablished, publicUser, REWARDS, save, signToken, verifyToken } from './store.js';
 import { isBot, summary, trackChat, trackPeak, trackVisit } from './stats.js';
 
 const PORT = Number(process.env.PORT || 3001);
@@ -27,6 +27,34 @@ app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1));
 app.use(cors());
 app.use(compression()); // le réseau (tracés de 112 lignes) pèse ~700 Ko, ~150 Ko compressé
 app.use(express.json({ limit: '50kb' }));
+
+// --- Identité de l'appareil ------------------------------------------------------
+// Jeton signé (Authorization: Bearer …) remis par POST /api/session. L'identifiant seul ne suffit pas :
+// sans le jeton, impossible de lire ou modifier le profil d'un autre, d'échanger ses points ou de signaler en son nom.
+const bearer = (req) => (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+function auth(req, res, next) {
+  const uid = verifyToken(bearer(req));
+  if (!uid) return res.status(401).json({ error: 'Session expirée, relance l\'app', session: true });
+  req.uid = uid;
+  next();
+}
+const sameUser = (req, res, next) => (req.params.id === req.uid ? next() : res.status(403).json({ error: 'Accès refusé' }));
+
+/** Limite simple : au plus max actions par fenêtre de ms, par clé (adresse IP, appareil…). */
+function limiter(max, ms) {
+  const hits = new Map();
+  setInterval(() => { const now = Date.now(); for (const [k, l] of hits) if (!l.some((t) => now - t < ms)) hits.delete(k); }, 5 * 60_000).unref();
+  return (key, now = Date.now()) => {
+    const l = (hits.get(key) || []).filter((t) => now - t < ms);
+    if (l.length >= max) return false;
+    l.push(now);
+    hits.set(key, l);
+    return true;
+  };
+}
+// les outils locaux (simulateur, agents, trace) créent beaucoup d'appareils : pas de limite en local direct
+const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.get('x-forwarded-for');
+const newAccounts = limiter(Number(process.env.ACCOUNTS_PER_HOUR || 10), 3600_000);
 
 const num = (v) => (v === undefined || v === '' ? NaN : Number(v));
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
@@ -88,39 +116,57 @@ app.post('/api/detect-line', (req, res) => {
 // --- Signalements -----------------------------------------------------------
 app.get('/api/reports', (_req, res) => res.json(publicReports()));
 
-app.post('/api/reports', (req, res) => {
+app.post('/api/reports', auth, (req, res) => {
   const b = req.body || {};
-  const out = createReport({ userId: b.userId, type: b.type, lat: num(b.lat), lng: num(b.lng), lineId: b.lineId, dir: b.dir, detail: b.detail });
+  const out = createReport({ userId: req.uid, type: b.type, lat: num(b.lat), lng: num(b.lng), lineId: b.lineId, dir: b.dir, detail: b.detail });
   if (out.error) return bad(res, out.error);
   io.emit('reports', publicReports());
   res.json(out);
 });
 
-app.post('/api/reports/:id/vote', (req, res) => {
-  const out = voteReport({ userId: req.body?.userId, reportId: req.params.id, still: Boolean(req.body?.still) });
+app.post('/api/reports/:id/vote', auth, (req, res) => {
+  const out = voteReport({ userId: req.uid, reportId: req.params.id, still: Boolean(req.body?.still) });
   if (out.error) return bad(res, out.error);
   io.emit('reports', publicReports());
   res.json(out);
 });
 
 // --- Utilisateurs, points, récompenses ---------------------------------------
-app.post('/api/users', (req, res) => {
-  const u = getUser(req.body?.id);
-  if (!u) return bad(res, 'Identifiant invalide');
+// Premier lancement : l'appareil reçoit son jeton. Un identifiant déjà réclamé n'en reçoit pas d'autre
+// (l'app en tire alors un nouveau) ; un compte d'avant les jetons est réclamé une fois, par le premier qui le présente.
+app.post('/api/session', (req, res) => {
+  const id = String(req.body?.id || '');
+  if (!/^[a-zA-Z0-9_-]{8,64}$/.test(id)) return bad(res, 'Identifiant invalide');
+  const known = verifyToken(bearer(req));
+  if (known === id) return res.json({ token: bearer(req), user: publicUser(getUser(id, false)) });
+  let u = getUser(id, false);
+  if (u?.claimed) return bad(res, 'Identifiant déjà utilisé', 409);
+  if (!u) {
+    if (!isLocal(req) && !newAccounts(req.ip)) return bad(res, 'Trop de nouveaux comptes depuis ce réseau, réessaie plus tard', 429);
+    u = getUser(id);
+  }
+  u.claimed = true;
+  save();
+  res.json({ token: signToken(id), user: publicUser(u) });
+});
+
+app.post('/api/users', auth, (req, res) => {
+  if (req.body?.id && req.body.id !== req.uid) return bad(res, 'Accès refusé', 403);
+  const u = getUser(req.uid, false);
   if (typeof req.body.name === 'string' && req.body.name.trim()) u.name = req.body.name.trim().slice(0, 30);
   if (typeof req.body.commune === 'string' && req.body.commune.trim()) u.commune = req.body.commune.trim().slice(0, 40);
   save();
   res.json(publicUser(u));
 });
 
-app.get('/api/users/:id', (req, res) => {
+app.get('/api/users/:id', auth, sameUser, (req, res) => {
   const u = getUser(req.params.id, false); // une simple lecture ne crée pas de compte
   if (!u) return bad(res, 'Utilisateur inconnu', 404);
   res.json(publicUser(u));
 });
 
-app.put('/api/users/:id/favorites', (req, res) => {
-  const u = getUser(req.params.id);
+app.put('/api/users/:id/favorites', auth, sameUser, (req, res) => {
+  const u = getUser(req.uid, false);
   if (!u) return bad(res, 'Identifiant invalide');
   const list = Array.isArray(req.body?.favorites) ? req.body.favorites : [];
   u.favorites = list
@@ -133,14 +179,25 @@ app.put('/api/users/:id/favorites', (req, res) => {
 
 app.get('/api/rewards', (_req, res) => res.json(REWARDS));
 
-app.post('/api/rewards/redeem', (req, res) => {
-  const u = getUser(req.body?.userId);
+// Échange : le prix vient du serveur, le solde est revérifié, une même demande (requestId) n'est jamais
+// servie deux fois, au plus REDEEM_PER_DAY échanges par jour, et seulement pour un compte établi.
+const REDEEM_PER_DAY = 1;
+app.post('/api/rewards/redeem', auth, (req, res) => {
+  const u = getUser(req.uid, false);
   const r = REWARDS.find((x) => x.id === req.body?.rewardId);
   if (!u || !r) return bad(res, 'Demande invalide');
+  const requestId = typeof req.body?.requestId === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(req.body.requestId) ? req.body.requestId : null;
+  if (!requestId) return bad(res, 'Demande invalide');
+  const prev = u.redeemed.find((x) => x.requestId === requestId);
+  if (prev) return res.json({ ok: true, code: prev.code, user: publicUser(u), already: true });
+  if (!isEstablished(u)) return bad(res, 'Les échanges sont ouverts 24 h après ton premier trajet partagé', 403);
+  const now = Date.now();
+  if (u.redeemed.filter((x) => now - x.at < 24 * 3600_000).length >= REDEEM_PER_DAY) return bad(res, 'Un échange par jour au plus, réessaie demain', 429);
   if (u.points < r.cost) return bad(res, 'Pas assez de points');
   addPoints(u, -r.cost);
-  const code = `GB-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-  u.redeemed.push({ rewardId: r.id, code, at: Date.now() });
+  const code = `GB-${crypto.randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, 'X')}`;
+  u.redeemed.push({ rewardId: r.id, code, at: now, requestId, cost: r.cost });
+  console.log(`[échange] compte ${u.id.slice(0, 6)}… · ${r.id} · -${r.cost} pts`);
   save();
   // À brancher sur un vrai fournisseur (opérateur mobile, partenaire)
   res.json({ ok: true, code, user: publicUser(u) });
@@ -171,7 +228,8 @@ app.post('/api/chat', async (req, res) => {
   const t0 = Date.now();
   const msgs = Array.isArray(req.body?.messages) ? req.body.messages : [];
   const question = [...msgs].reverse().find((m) => m?.role === 'user')?.content;
-  const done = (out) => trackChat({ userId: req.body?.userId, question, source: out.source, ms: Date.now() - t0 });
+  const chatUid = verifyToken(bearer(req));
+  const done = (out) => trackChat({ userId: chatUid, question, source: out.source, ms: Date.now() - t0 });
 
   if (!req.body?.stream) {
     const out = await answer(msgs, location, { fast: Boolean(req.body?.fast) });
@@ -244,7 +302,8 @@ const io = new Server(server, { cors: { origin: '*' } });
 const socketUsers = new Map();
 io.on('connection', (socket) => {
   setWatchers(io.engine.clientsCount);
-  const uid = typeof socket.handshake.auth?.uid === 'string' ? socket.handshake.auth.uid.slice(0, 64) : null;
+  // regarder les bus : sans compte ; partager un trajet : jeton signé obligatoire (identité jamais prise du message)
+  const uid = verifyToken(socket.handshake.auth?.token);
   socketUsers.set(socket.id, uid);
   trackVisit(uid);
   trackPeak([...socketUsers.values()].filter((u) => !isBot(u)).length);
@@ -254,7 +313,7 @@ io.on('connection', (socket) => {
   socket.emit('reports', publicReports());
 
   socket.on('trip:start', (data, ack) => {
-    const out = startTrip(socket.id, data || {});
+    const out = uid ? startTrip(socket.id, { lineId: data?.lineId, dir: data?.dir, userId: uid }) : { error: 'Session expirée, relance l\'app', session: true };
     if (typeof ack === 'function') ack(out);
   });
 

@@ -1,5 +1,6 @@
 // Stockage simple dans un fichier JSON (suffisant pour démarrer).
 // Pour la production : passer à PostgreSQL + PostGIS.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -71,10 +72,59 @@ export function statsDay(key) {
 }
 export const statsDays = () => db.stats?.days || {};
 
-export function addPoints(user, n) {
-  if (!user) return;
-  user.points = Math.max(0, Math.round(user.points + n));
+/** Plafond de points gagnés par jour et par compte (trajets, signalements, votes) : limite la triche par script. */
+export const DAILY_POINTS_MAX = 300;
+
+/**
+ * Ajoute (ou retire) des points. Un gain est plafonné à DAILY_POINTS_MAX par jour ; un retrait (échange) ne l'est pas.
+ * @returns {number} les points réellement ajoutés
+ */
+export function addPoints(user, n, now = Date.now()) {
+  if (!user || !Number.isFinite(n)) return 0;
+  let add = Math.round(n);
+  if (add > 0) {
+    const day = new Date(now).toISOString().slice(0, 10);
+    if (user.earnedDay?.day !== day) user.earnedDay = { day, n: 0 };
+    add = Math.min(add, DAILY_POINTS_MAX - user.earnedDay.n);
+    if (add <= 0) return 0;
+    user.earnedDay.n += add;
+  }
+  const before = user.points;
+  user.points = Math.max(0, before + add);
   save();
+  return user.points - before;
+}
+
+/**
+ * Compte « établi » : créé depuis au moins 24 h et avec au moins un trajet partagé.
+ * Seuls ces comptes font gagner des points aux autres et peuvent échanger les leurs
+ * (sinon, des centaines de faux comptes créés à la chaîne suffiraient à fabriquer des points).
+ */
+export const ESTABLISHED_AGE_MS = 24 * 3600_000;
+export function isEstablished(user, now = Date.now()) {
+  return Boolean(user) && now - (user.createdAt || now) >= ESTABLISHED_AGE_MS && (user.trips || 0) >= 1;
+}
+
+// --- Jetons d'appareil ------------------------------------------------------------
+// L'identifiant d'un appareil ne suffit pas : chaque action qui modifie des données exige un jeton signé
+// (HMAC) remis par le serveur au premier lancement. Clé : TOKEN_SECRET, sinon une clé tirée au hasard
+// et gardée dans la base (les comptes et la clé disparaissent ensemble si la base est effacée).
+function tokenSecret() {
+  if (process.env.TOKEN_SECRET) return process.env.TOKEN_SECRET;
+  if (!db.secret) { db.secret = crypto.randomBytes(32).toString('base64url'); save(); }
+  return db.secret;
+}
+const mac = (id) => crypto.createHmac('sha256', tokenSecret()).update('uid:' + id).digest('base64url');
+export const signToken = (id) => `${id}.${mac(id)}`;
+/** L'identifiant du jeton s'il est valide (et que le compte existe), sinon null. */
+export function verifyToken(token) {
+  const t = String(token || '');
+  const i = t.lastIndexOf('.');
+  if (i <= 0 || t.length > 200) return null;
+  const id = t.slice(0, i);
+  if (!ID_RE.test(id) || !db.users[id]) return null;
+  const a = Buffer.from(t.slice(i + 1)), b = Buffer.from(mac(id));
+  return a.length === b.length && crypto.timingSafeEqual(a, b) ? id : null;
 }
 
 export function levelOf(points) {

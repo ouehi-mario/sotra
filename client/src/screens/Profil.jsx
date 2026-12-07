@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Icon } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
@@ -13,12 +13,14 @@ const BADGE_STYLE = {
 };
 
 export default function Profil() {
-  const { user, uid, refreshUser, updateProfile, settings, setSettings, network, locStatus, setToast } = useApp();
+  const { user, refreshUser, updateProfile, settings, setSettings, network, locStatus, setToast } = useApp();
   const [rewards, setRewards] = useState([]);
   const [editing, setEditing] = useState(false);
   const [howOpen, setHowOpen] = useState(false); // « Comment gagner des points »
   const [name, setName] = useState('');
   const [commune, setCommune] = useState('');
+  // un échange à la fois ; la même demande (requestId) renvoyée après une coupure n'est jamais servie deux fois
+  const redeeming = useRef(null);
 
   useEffect(() => { api.rewards().then(setRewards).catch(() => {}); refreshUser(); }, [refreshUser]);
   useEffect(() => { if (user) { setName(user.name); setCommune(user.commune); } }, [user]);
@@ -30,12 +32,17 @@ export default function Profil() {
   const communes = [...new Set(network.stops.map((s) => s.commune))].sort();
 
   const redeem = async (r) => {
+    if (redeeming.current) return;
+    redeeming.current = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}${Math.random()}`.replace(/[^0-9]/g, '');
     try {
-      const out = await api.redeem({ userId: uid, rewardId: r.id });
+      const body = { rewardId: r.id, requestId: redeeming.current };
+      const out = await api.redeem(body).catch((e) => (e instanceof TypeError ? api.redeem(body) : Promise.reject(e))); // réseau coupé : on renvoie la même demande
       setToast({ title: 'Récompense obtenue !', body: `${r.label} · code ${out.code} (démo : à brancher sur un vrai partenaire)` });
       refreshUser();
     } catch (e) {
       setToast({ title: 'Pas encore', body: e.message });
+    } finally {
+      redeeming.current = null;
     }
   };
 

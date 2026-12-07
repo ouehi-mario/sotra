@@ -10,6 +10,7 @@
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
+import { session } from '../scripts/session.js';
 import { fileURLToPath } from 'node:url';
 import { io } from 'socket.io-client';
 import { geom, indexInGeom, linesInCommune, stationOf, stationsInPlace, stopsById } from '../src/network.js';
@@ -57,10 +58,10 @@ const llmSlot = throttle(4000);
 const stats = { trips: 0, km: 0, questions: 0, reports: 0, fakeReports: 0, votes: 0, noRoute: [], errors: [], llmFailures: 0 };
 const fakeReports = new Map(); // id -> auteur ; les autres agents « savent » si c'est vrai, comme sur le terrain
 
-async function api(method, p, body) {
+async function api(method, p, body, token) {
   const res = await fetch(URL + p, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: body ? JSON.stringify(body) : undefined
   });
   const data = await res.json().catch(() => ({}));
@@ -153,7 +154,7 @@ class Agent {
         messages,
         location: { lat: this.here.lat, lng: this.here.lng, source: 'gps', accuracy: 20 },
         userId: this.id
-      });
+      }, this.token);
       const ex = { q, reply: r.reply, card: r.card?.type || null, source: r.source, sec: Math.round((Date.now() - t0) / 100) / 10, where: this.here.name };
       this.exchanges.push(ex);
       this.say(`  réponse (${ex.source}, ${ex.sec} s) : « ${String(r.reply).replace(/\s+/g, ' ').slice(0, 140)}… »`);
@@ -164,7 +165,8 @@ class Agent {
   }
 
   async run() {
-    await api('POST', '/api/users', { id: this.id, name: this.name, commune: this.routine[0] }).catch(() => {});
+    ({ id: this.id, token: this.token } = await session(URL, this.id)); // jeton signé, comme l'app
+    await api('POST', '/api/users', { name: this.name, commune: this.routine[0] }, this.token).catch(() => {});
     if (USE_LLM) await this.prepareQuestions();
     while (!stopping) {
       this.step = (this.step + 1) % this.routine.length;
@@ -215,13 +217,13 @@ class Agent {
     let prog = g.stopProgress[i];
     const start = prog;
     const end = g.stopProgress[j];
-    const s = io(URL, { transports: ['websocket'], reconnection: false, auth: { uid: this.id } });
+    const s = io(URL, { transports: ['websocket'], reconnection: false, auth: { token: this.token } });
     try {
       await new Promise((ok, ko) => {
         s.once('connect', ok);
         s.once('connect_error', ko);
       });
-      const started = await s.timeout(8000).emitWithAck('trip:start', { userId: this.id, lineId: leg.lineId, dir: leg.dir });
+      const started = await s.timeout(8000).emitWithAck('trip:start', { userId: this.id, lineId: leg.lineId, dir: leg.dir }, this.token);
       if (started?.error) throw new Error(started.error);
       this.say(`monte dans le ${leg.lineId} jusqu'à ${stopName(leg.to)} (${leg.stops} arrêts) et partage sa position`);
 
@@ -256,7 +258,7 @@ class Agent {
     const type = pick(this.p.reports.types);
     const honest = Math.random() < this.p.honesty;
     try {
-      const r = await api('POST', '/api/reports', { userId: this.id, type, lat: pt.lat, lng: pt.lng, lineId: leg.lineId, dir: leg.dir });
+      const r = await api('POST', '/api/reports', { userId: this.id, type, lat: pt.lat, lng: pt.lng, lineId: leg.lineId, dir: leg.dir }, this.token);
       stats.reports += 1;
       if (!honest && r.report?.id) {
         stats.fakeReports += 1;
@@ -275,7 +277,7 @@ class Agent {
     const near = list.filter((r) => distance(r, this.here) < 2000);
     for (const r of near.slice(0, 2)) {
       const still = fakeReports.has(r.id) ? Math.random() < 0.15 : Math.random() < 0.8;
-      const out = await api('POST', `/api/reports/${r.id}/vote`, { userId: this.id, still }).catch(() => null);
+      const out = await api('POST', `/api/reports/${r.id}/vote`, { userId: this.id, still }, this.token).catch(() => null);
       if (out && !out.already) {
         stats.votes += 1;
         this.say(`${still ? 'confirme' : 'dément'} « ${r.label} »${r.stopName ? ` à ${r.stopName}` : ''}`);

@@ -17,5 +17,7 @@ services:
         value: google/gemma-4-31b-it:free,nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free
       - key: ADMIN_CODE # code de la page /admin (propriétaire) : à choisir dans Render
         sync: false
+      - key: TOKEN_SECRET # signe les jetons des appareils : Render tire une valeur au hasard
+        generateValue: true
       - key: TRUST_PROXY
         value: "1"

@@ -7,6 +7,7 @@
 //   npm run trace -- --fichier ma-trace.json --ligne 770  rejoue un fichier [{ "lat": …, "lng": … }, …]
 import fs from 'node:fs';
 import { io } from 'socket.io-client';
+import { session } from './session.js';
 import { pointAt } from '../src/geo.js';
 import { geom, linesById, stopsById } from '../src/network.js';
 
@@ -60,9 +61,11 @@ console.log(`Ligne ${lineId} vers ${name(g.stopIds[g.stopIds.length - 1])} · ${
 
 const sockets = [];
 for (let p = 0; p < riders; p++) {
-  const userId = `trace-${lineId}-${p}-passager`;
-  const s = io(URL, { transports: ['websocket'], auth: { uid: userId } });
-  s.on('connect', () => s.emit('trip:start', { userId, lineId, dir: announced }, (out) => out?.error && console.error(out.error)));
+  const s = io(URL, { transports: ['websocket'], autoConnect: false });
+  // jeton signé, comme l'app (le serveur refuse un trajet sans jeton)
+  session(URL, `trace-${lineId}-${p}-passager`).then(({ token }) => { s.auth = { token }; s.connect(); })
+    .catch(() => { console.error(`Pas de serveur sur ${URL} : lance d'abord « npm run dev »`); process.exit(1); });
+  s.on('connect', () => s.emit('trip:start', { lineId, dir: announced }, (out) => out?.error && console.error(out.error)));
   s.on('connect_error', () => { console.error(`Pas de serveur sur ${URL} : lance d'abord « npm run dev »`); process.exit(1); });
   sockets.push(s);
 }

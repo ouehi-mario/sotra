@@ -2,6 +2,7 @@
 // pour voir la carte bouger pendant les tests.
 // Lancer : npm run simulate   (le serveur doit tourner)
 import { io } from 'socket.io-client';
+import { session } from './scripts/session.js';
 import { geom } from './src/network.js';
 import { pointAt } from './src/geo.js';
 import { LINES } from './src/data/network.js';
@@ -19,9 +20,10 @@ function startBus(i) {
   const passengers = 1 + (i % 3);
   const sockets = [];
   for (let p = 0; p < passengers; p++) {
-    const userId = `sim-${i}-${p}-passager`;
-    const s = io(URL, { transports: ['websocket'], auth: { uid: userId } });
-    s.on('connect', () => s.emit('trip:start', { userId, lineId: line.id, dir }));
+    const s = io(URL, { transports: ['websocket'], autoConnect: false });
+    // jeton signé, comme l'app (le serveur refuse un trajet sans jeton)
+    session(URL, `sim-${i}-${p}-passager`).then(({ token }) => { s.auth = { token }; s.connect(); }).catch((e) => console.error(e.message));
+    s.on('connect', () => s.emit('trip:start', { lineId: line.id, dir }));
     sockets.push(s);
   }
   let pause = 0;

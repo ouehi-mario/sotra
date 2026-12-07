@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
-import { api } from './api.js';
+import { api, deviceId, ensureSession, onSession, sessionToken } from './api.js';
 import { distance, fmtMin, makePolyline, pointAt, project } from './geo.js';
 import { buildSearchIndex } from './places.js';
 import { planExpired } from './plan.js';
@@ -24,15 +24,6 @@ const store = (k, v) => {
     localStorage.setItem(k, JSON.stringify(v));
   } catch { /* stockage plein ou désactivé */ }
 };
-
-function userId() {
-  let id = load('gb_uid', null);
-  if (!id) {
-    id = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}${Math.random()}`.replace('.', '')).replace(/[^a-zA-Z0-9-]/g, '');
-    store('gb_uid', id);
-  }
-  return id;
-}
 
 const DEFAULT_SETTINGS = {
   locMode: 'gps', // 'gps' ou 'demo'
@@ -60,7 +51,9 @@ export function directLegs(network, from, to) {
 }
 
 export function AppProvider({ children }) {
-  const uid = useMemo(userId, []);
+  // identité de l'appareil : identifiant anonyme + jeton signé par le serveur (voir api.js)
+  const [uid, setUid] = useState(deviceId);
+  const [token, setToken] = useState(sessionToken);
   const [network, setNetwork] = useState(null);
   const [netError, setNetError] = useState(null);
   const [liveVehicles, setLiveVehicles] = useState([]);
@@ -110,19 +103,20 @@ export function AppProvider({ children }) {
 
   // --- Temps réel -----------------------------------------------------------------
   useEffect(() => {
-    const s = io({ transports: ['websocket', 'polling'], auth: { uid } }); // identifiant anonyme : compte les personnes connectées
+    // sans jeton : on regarde les bus ; avec : on peut partager son trajet (le serveur ne croit que le jeton)
+    const s = io({ transports: ['websocket', 'polling'], auth: { token } });
     socketRef.current = s;
     s.on('connect', () => {
       setConnected(true);
       const t = tripRef.current;
-      if (t) s.emit('trip:start', { userId: uid, lineId: t.lineId, dir: t.dir });
+      if (t) s.emit('trip:start', { lineId: t.lineId, dir: t.dir }, (out) => { if (out?.session) ensureSession(true).catch(() => {}); });
     });
     s.on('disconnect', () => setConnected(false));
     s.on('vehicles', setLiveVehicles);
     s.on('estimated', setEstimated);
     s.on('reports', setReports);
     return () => s.disconnect();
-  }, [uid]);
+  }, [token]);
 
   // Bus estimés : reçus toutes les 15 s en format compact, avancés ici le long du tracé toutes les 2 s
   useEffect(() => {
@@ -153,8 +147,9 @@ export function AppProvider({ children }) {
 
   // --- Utilisateur ----------------------------------------------------------------
   const refreshUser = useCallback(() => api.user(uid).then(setUser).catch(() => {}), [uid]);
+  useEffect(() => onSession(({ id, token: tk, user: u }) => { setUid(id); setToken(tk); if (u) setUser(u); }), []);
   useEffect(() => {
-    api.saveUser({ id: uid }).then(setUser).catch(() => {});
+    ensureSession().then(refreshUser).catch(() => {});
     const t = setInterval(refreshUser, 30_000);
     return () => clearInterval(t);
   }, [uid, refreshUser]);
@@ -167,9 +162,9 @@ export function AppProvider({ children }) {
   }, [uid]);
 
   const updateProfile = useCallback(async (fields) => {
-    const u = await api.saveUser({ id: uid, ...fields });
+    const u = await api.saveUser(fields);
     setUser(u);
-  }, [uid]);
+  }, []);
 
   // --- Réglages --------------------------------------------------------------------
   const setSettings = useCallback((patch) => {
@@ -427,8 +422,9 @@ export function AppProvider({ children }) {
     if (!s?.connected) return reject(new Error('Pas de connexion au serveur. Vérifie ta connexion internet.'));
     const auto = dir == null; // sens détecté par le GPS
     const timer = setTimeout(() => reject(new Error('Le serveur ne répond pas.')), 10_000);
-    s.emit('trip:start', { userId: uid, lineId, dir: auto ? null : dir }, (out) => {
+    s.emit('trip:start', { lineId, dir: auto ? null : dir }, (out) => {
       clearTimeout(timer);
+      if (out?.session) { ensureSession(true).catch(() => {}); return reject(new Error('Connexion renouvelée : réessaie dans un instant.')); }
       if (out?.error) return reject(new Error(out.error));
       // en attendant le GPS : le sens dont le tracé passe le plus près de moi
       let d = auto ? out.dir : dir;
@@ -443,7 +439,7 @@ export function AppProvider({ children }) {
       setTrip(t);
       resolve(t);
     });
-  }), [uid, network]);
+  }), [network]);
   const locationRef = useRef(null);
 
   const endTrip = useCallback(() => new Promise((resolve) => {
