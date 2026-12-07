@@ -159,7 +159,7 @@ function busIcon(color, lineId) {
 function Follow({ pos, follow, setFollow }) {
   const map = useMap();
   useMapEvents({ dragstart: () => setFollow(false) });
-  useEffect(() => { if (follow && pos) map.panTo([pos.lat, pos.lng], { animate: true, duration: 0.8 }); }, [pos, follow, map]);
+  useEffect(() => { if (follow && pos) map.panTo([pos.lat, pos.lng], { animate: true, duration: 0.6 }); }, [pos, follow, map]);
   return null;
 }
 

@@ -26,8 +26,10 @@ export default function SmoothBus({ g, progress, lat, lng, icon, zIndexOffset, o
       a.prog = a.from + (a.to - a.from) * k;
       const p = pointAt(g.poly, a.prog);
       ref.current?.setLatLng([p.lat, p.lng]);
+      // position communiquée en route aussi (toutes les 0,7 s) : une nouvelle position arrive souvent
+      // avant la fin de l'animation, qui serait alors relancée sans jamais prévenir la carte
+      if (k >= 1 || now - (a.told || 0) > 700) { a.told = now; moveRef.current?.(p); }
       if (k < 1) raf = requestAnimationFrame(step);
-      else moveRef.current?.(p);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
