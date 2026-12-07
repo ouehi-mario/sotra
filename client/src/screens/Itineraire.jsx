@@ -106,7 +106,7 @@ export default function Itineraire() {
             <button className="btn sm ghost" style={{ alignSelf: 'center' }} onClick={() => set({ from: to, to: from })} disabled={!from && !to}>⇅ Inverser</button>
             <PlaceInput id="it-to" label="Je vais à" value={to} onChange={(v) => set({ to: v })} />
             <div className="label" style={{ marginTop: 2 }}>Partir</div>
-            <div className="quickchips" role="radiogroup" aria-label="Heure de départ">
+            <div className="quickchips wrap" role="radiogroup" aria-label="Heure de départ">
               {WHEN.map((w) => (
                 <button key={w.label} type="button" role="radio" aria-checked={whenOn(w)} className={`quickchip ${whenOn(w) ? 'on' : ''}`} onClick={() => { setPickTime(false); set({ at: w.at }); }}>{w.label}</button>
               ))}
@@ -170,7 +170,7 @@ export default function Itineraire() {
                   </span>
                 </div>
                 <div className="row" style={{ gap: 8 }}>
-                  <Link to={`/carte?line=${first.lineId}&stop=${first.from}`} className="btn ghost grow">Sur la carte</Link>
+                  <Link to={`/?line=${first.lineId}&stop=${first.from}`} className="btn ghost grow">Sur la carte</Link>
                   {later ? null : canBoard(location, { bus: nb && vehicles.find((v) => v.id === nb.vehicleId), stop: network.stopsById.get(first.from), etaSec: nb?.etaSec }).ok
                     ? <button className="btn grow" onClick={() => board(o)}>Je monte</button>
                     : busAlert?.lineId === first.lineId && busAlert.dir === first.dir && busAlert.stopId === first.from

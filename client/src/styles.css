@@ -338,3 +338,5 @@ select.input { appearance: auto; }
 .dlb-dirs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 6px 12px 8px; background: var(--ink); flex-shrink: 0; }
 .dlb-dirs button { min-height: 44px; padding: 4px 8px; border-radius: 10px; border: 2px solid #3A3D42; background: transparent; color: #E8EAED; font-weight: 600; font-size: 14px; line-height: 1.2; cursor: pointer; }
 .dlb-dirs button.on { background: #fff; border-color: #fff; color: var(--ink); font-weight: 700; }
+/* choix sur plusieurs lignes : tous visibles (pas de défilement caché) */
+.quickchips.wrap { flex-wrap: wrap; overflow: visible; }
