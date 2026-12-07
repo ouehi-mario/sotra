@@ -34,7 +34,7 @@ before(async () => {
   const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
   srv = spawn(process.execPath, ['src/index.js'], {
     cwd: dir,
-    env: { ...process.env, PORT: String(PORT), DB_FILE: DB, TOKEN_SECRET: SECRET, OPENROUTER_API_KEY: '', ADMIN_CODE: '', KEEP_AWAKE: '0', RENDER_EXTERNAL_URL: '', ACCOUNTS_PER_HOUR: '5' },
+    env: { ...process.env, PORT: String(PORT), DB_FILE: DB, TOKEN_SECRET: SECRET, OPENROUTER_API_KEY: '', ADMIN_CODE: '', KEEP_AWAKE: '0', RENDER_EXTERNAL_URL: '', ACCOUNTS_PER_HOUR: '5', REPORTS_PER_10MIN: '3', NODE_ENV: 'production', RENDER: '', PUBLIC_URL: 'https://gbebus.example', ALLOWED_ORIGINS: '' },
     stdio: 'ignore'
   });
   for (let i = 0; i < 100; i++) {
@@ -45,13 +45,14 @@ before(async () => {
 });
 after(() => { srv?.kill(); fs.rmSync(DB, { force: true }); });
 
-async function call(method, p, { body, token, ip } = {}) {
+async function call(method, p, { body, token, ip, origin, proto } = {}) {
   const res = await fetch(URL + p, {
     method,
-    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(ip ? { 'X-Forwarded-For': ip } : {}) },
+    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(ip ? { 'X-Forwarded-For': ip } : {}), ...(origin ? { Origin: origin } : {}), ...(proto ? { 'X-Forwarded-Proto': proto } : {}) },
+    redirect: 'manual',
     body: body ? JSON.stringify(body) : undefined
   });
-  return { status: res.status, data: await res.json().catch(() => ({})) };
+  return { status: res.status, headers: res.headers, data: await res.json().catch(() => ({})) };
 }
 const session = async (id, opts) => (await call('POST', '/api/session', { body: { id }, ...opts })).data.token;
 const me = async (id, token) => (await call('GET', `/api/users/${id}`, { token })).data;
@@ -149,4 +150,61 @@ test('plafond de points par jour', async () => {
   assert.equal(addPoints(u, 10, t0 + DAY), 10, 'le lendemain, on regagne');
   u.points = 1000;
   assert.equal(addPoints(u, -600, t0 + DAY), -600, 'un échange n\'est pas plafonné');
+});
+
+test('en-têtes de sécurité, sans X-Powered-By', async () => {
+  for (const p of ['/', '/api/network', '/sw.js']) {
+    const { headers: h } = await call('GET', p);
+    const csp = h.get('content-security-policy') || '';
+    assert.match(csp, /default-src 'self'/, p);
+    assert.match(csp, /script-src 'self';/, `${p} : aucun script en ligne ni d'un autre site`);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.equal(h.get('x-content-type-options'), 'nosniff');
+    assert.equal(h.get('x-frame-options'), 'DENY');
+    assert.equal(h.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.ok(h.get('permissions-policy').startsWith('geolocation=(self), microphone=(), camera=()'));
+    assert.equal(h.get('x-powered-by'), null);
+  }
+});
+
+test('HTTPS : http renvoyé vers https, HSTS et wss en https', async () => {
+  const http = await call('GET', '/lignes?x=1', { proto: 'http' });
+  assert.equal(http.status, 308);
+  assert.equal(http.headers.get('location'), `https://127.0.0.1:${PORT}/lignes?x=1`);
+  const https = await call('GET', '/', { proto: 'https' });
+  assert.match(https.headers.get('strict-transport-security'), /max-age=31536000/);
+  assert.match(https.headers.get('content-security-policy'), new RegExp(`connect-src 'self' wss://127.0.0.1:${PORT}`));
+  assert.equal((await call('GET', '/')).headers.get('strict-transport-security'), null, 'pas de HSTS en http local');
+});
+
+test('CORS : seule l\x27adresse de GbêBus, jamais « * »', async () => {
+  const ok = await call('GET', '/api/rewards', { origin: 'https://gbebus.example' });
+  assert.equal(ok.headers.get('access-control-allow-origin'), 'https://gbebus.example');
+  const evil = await call('GET', '/api/rewards', { origin: 'https://pirate.example' });
+  assert.equal(evil.headers.get('access-control-allow-origin'), null);
+  // en ligne, une page d'un autre site (même en local) ne peut rien modifier
+  const t = await session('cors-victime-01');
+  assert.equal((await call('POST', '/api/users', { token: t, origin: 'https://pirate.example', body: { name: 'Pirate' } })).status, 403);
+  assert.equal((await call('POST', '/api/users', { token: t, origin: 'http://localhost:5173', body: { name: 'Pirate' } })).status, 403);
+  assert.equal((await call('POST', '/api/users', { token: t, origin: 'https://gbebus.example', body: { name: 'Awa' } })).status, 200);
+  // temps réel : une page d'un autre site ne peut pas se brancher
+  const connect = (origin) => new Promise((resolve) => {
+    const s = io(URL, { transports: ['websocket'], reconnection: false, extraHeaders: { Origin: origin } });
+    s.on('connect', () => { s.close(); resolve(true); });
+    s.on('connect_error', () => { s.close(); resolve(false); });
+  });
+  assert.equal(await connect('https://pirate.example'), false);
+  assert.equal(await connect('https://gbebus.example'), true);
+});
+
+test('faux signalements en masse : limités par réseau, même avec plusieurs comptes', async () => {
+  const ip = '198.51.100.9';
+  const codes = [];
+  for (let i = 0; i < 5; i++) {
+    const t = await session(`masse-${i}-xxxxxxx`);
+    codes.push((await call('POST', '/api/reports', { token: t, ip, body: { type: 'panne', lat: 5.30 + i * 0.01, lng: -4.0 } })).status);
+  }
+  assert.deepEqual(codes, [200, 200, 200, 429, 429]);
+  const t = await session('masse-hors-zone-01');
+  assert.equal((await call('POST', '/api/reports', { token: t, body: { type: 'panne', lat: 48.85, lng: 2.35 } })).status, 400, 'Paris : refusé');
 });

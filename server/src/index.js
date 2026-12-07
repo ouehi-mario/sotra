@@ -24,7 +24,57 @@ const STARTED_AT = Date.now();
 const app = express();
 // Derrière un hébergeur (Render, Railway, Cloudflare…), req.ip doit être l'adresse du client et non celle du proxy
 app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1));
-app.use(cors());
+app.disable('x-powered-by');
+
+// --- Origines autorisées (CORS, WebSocket, actions qui modifient des données) ----------------
+// En ligne : seulement l'adresse de GbêBus (Render la donne dans RENDER_EXTERNAL_URL ; PUBLIC_URL et
+// ALLOWED_ORIGINS pour un domaine à soi). En local : localhost et le réseau Wi-Fi (test sur téléphone).
+const PROD = Boolean(process.env.RENDER) || process.env.NODE_ENV === 'production';
+const ORIGINS = new Set([process.env.RENDER_EXTERNAL_URL, process.env.PUBLIC_URL, ...(process.env.ALLOWED_ORIGINS || '').split(',')]
+  .map((o) => (o || '').trim().replace(/\/$/, '')).filter(Boolean));
+const DEV_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/;
+const originOk = (o) => !o || ORIGINS.has(o) || (!PROD && DEV_ORIGIN.test(o));
+app.use(cors({ origin: (o, cb) => cb(null, originOk(o)) }));
+// une action qui modifie des données venue d'un autre site est refusée (en plus du jeton)
+app.use((req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || originOk(req.get('origin'))) return next();
+  res.status(403).json({ error: 'Origine refusée' });
+});
+
+// --- HTTPS et en-têtes de sécurité --------------------------------------------------------
+// Derrière l'hébergeur, une requête arrivée en http (X-Forwarded-Proto) est renvoyée en https.
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", // Leaflet place les éléments de la carte par style
+  "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data: https://*.tile.openstreetmap.org",
+  // le service worker (même règles) va chercher tuiles et polices pour les garder hors connexion
+  "connect-src 'self' https://*.tile.openstreetmap.org https://fonts.googleapis.com https://fonts.gstatic.com",
+  "worker-src 'self'",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'"
+].join('; ');
+app.use((req, res, next) => {
+  const host = String(req.get('host') || '');
+  const hostOk = /^[a-z0-9.-]+(:\d+)?$/i.test(host);
+  if (PROD && req.get('x-forwarded-proto') === 'http' && hostOk) return res.redirect(308, `https://${host}${req.originalUrl}`);
+  const wss = req.secure && hostOk ? ` wss://${host}` : ''; // temps réel : même adresse, en wss
+  res.set({
+    'Content-Security-Policy': CSP.replace("connect-src 'self'", `connect-src 'self'${wss}`),
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    // localisation pour l'app seule ; ni micro, ni caméra, ni paiement, ni autre site intégré
+    'Permissions-Policy': 'geolocation=(self), microphone=(), camera=(), payment=(), usb=()',
+    'Cross-Origin-Opener-Policy': 'same-origin'
+  });
+  if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
+});
 app.use(compression()); // le réseau (tracés de 112 lignes) pèse ~700 Ko, ~150 Ko compressé
 app.use(express.json({ limit: '50kb' }));
 
@@ -55,6 +105,9 @@ function limiter(max, ms) {
 // les outils locaux (simulateur, agents, trace) créent beaucoup d'appareils : pas de limite en local direct
 const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.get('x-forwarded-for');
 const newAccounts = limiter(Number(process.env.ACCOUNTS_PER_HOUR || 10), 3600_000);
+// signalements et votes : aussi par réseau (un seul appareil peut avoir plusieurs comptes)
+const reportsByIp = limiter(Number(process.env.REPORTS_PER_10MIN || 10), 10 * 60_000);
+const votesByIp = limiter(60, 10 * 60_000);
 
 const num = (v) => (v === undefined || v === '' ? NaN : Number(v));
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
@@ -117,6 +170,7 @@ app.post('/api/detect-line', (req, res) => {
 app.get('/api/reports', (_req, res) => res.json(publicReports()));
 
 app.post('/api/reports', auth, (req, res) => {
+  if (!isLocal(req) && !reportsByIp(req.ip)) return bad(res, 'Trop de signalements depuis ce réseau, réessaie dans quelques minutes', 429);
   const b = req.body || {};
   const out = createReport({ userId: req.uid, type: b.type, lat: num(b.lat), lng: num(b.lng), lineId: b.lineId, dir: b.dir, detail: b.detail });
   if (out.error) return bad(res, out.error);
@@ -125,6 +179,7 @@ app.post('/api/reports', auth, (req, res) => {
 });
 
 app.post('/api/reports/:id/vote', auth, (req, res) => {
+  if (!isLocal(req) && !votesByIp(req.ip)) return bad(res, 'Trop de votes depuis ce réseau, réessaie dans quelques minutes', 429);
   const out = voteReport({ userId: req.uid, reportId: req.params.id, still: Boolean(req.body?.still) });
   if (out.error) return bad(res, out.error);
   io.emit('reports', publicReports());
@@ -296,7 +351,11 @@ if (selfUrl && process.env.KEEP_AWAKE !== '0') {
 
 // --- Temps réel ----------------------------------------------------------------
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' } });
+// temps réel : mêmes origines que l'API (une page d'un autre site ne peut pas s'y brancher)
+const io = new Server(server, {
+  cors: { origin: (o, cb) => cb(null, originOk(o)) },
+  allowRequest: (req, cb) => cb(null, originOk(req.headers.origin))
+});
 
 // identifiant anonyme de l'app de chaque connexion (pour compter les personnes connectées)
 const socketUsers = new Map();
