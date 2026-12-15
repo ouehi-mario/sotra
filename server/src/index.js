@@ -13,7 +13,7 @@ import { geom, linesById, nearestStops, publicNetwork, resolveRef, stopsById } f
 import { planTrip } from './plan.js';
 import { detectLine } from './live.js';
 import {
-  arrivals, cleanReports, computeVehicles, confirmStillIn, setRiderDir, createReport, endTrip, lineStatus, liveRiders, publicReports,
+  arrivals, cleanReports, computeVehicles, confirmStillIn, setRiderDetour, setRiderDir, createReport, endTrip, lineStatus, liveRiders, publicReports,
   pauseTrip, REPORT_TYPES, setWatchers, startTrip, updateTripPosition, voteReport
 } from './realtime.js';
 import { addPoints, getUser, isEstablished, publicUser, REWARDS, save, signToken, verifyToken } from './store.js';
@@ -372,7 +372,7 @@ io.on('connection', (socket) => {
   socket.emit('reports', publicReports());
 
   socket.on('trip:start', (data, ack) => {
-    const out = uid ? startTrip(socket.id, { lineId: data?.lineId, dir: data?.dir, userId: uid }) : { error: 'Session expirée, relance l\'app', session: true };
+    const out = uid ? startTrip(socket.id, { lineId: data?.lineId, dir: data?.dir, detour: data?.detour === true, userId: uid }) : { error: 'Session expirée, relance l\'app', session: true };
     if (typeof ack === 'function') ack(out);
   });
 
@@ -389,6 +389,12 @@ io.on('connection', (socket) => {
 
   socket.on('trip:dir', (data, ack) => {
     const out = setRiderDir(socket.id, data?.dir);
+    if (typeof ack === 'function') ack(out);
+  });
+
+  // « Le bus a changé d'itinéraire, je suis bien dedans » : on le suit hors de son tracé
+  socket.on('trip:detour', (data, ack) => {
+    const out = setRiderDetour(socket.id, data?.on !== false);
     if (typeof ack === 'function') ack(out);
   });
 

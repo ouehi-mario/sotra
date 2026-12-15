@@ -26,7 +26,9 @@ export function trackPoint(r, { lat, lng }, now = Date.now()) {
   // sens : détecté d'après la progression, vérifié avec l'ordre des arrêts
   const det = detectDir(r);
   const before = { dir: r.dir, sure: r.dirSure || r.dirChosen != null }; // sens donné ou déjà sûr
-  r.dirSure = det.sure;
+  // un sens déjà sûr le reste tant que rien ne le contredit : hors du tracé (déviation, itinéraire modifié)
+  // ou sans assez de positions sur le tracé, il n'y a simplement plus de quoi le vérifier
+  r.dirSure = det.sure || (Boolean(r.dirSure) && det.dir == null);
   let dirChanged = false;
   if (det.dir != null && (r.dir == null || (det.sure && det.dir !== r.dir))) {
     dirChanged = before.dir != null && before.sure; // une simple devinette qui se précise n'est pas une correction
@@ -142,8 +144,11 @@ export function riderStatus(r, now = Date.now(), { factor = 1, count = 5 } = {})
     speed: Math.round(speed * 10) / 10,
     speedMeasured: Boolean(measured),
     etas,
-    askStillIn: off >= OFF_ROUTE_ASK_MS,
-    far: r.offset > FAR_M,
+    // bus dévié (le passager l'a confirmé) : plus de « loin de la ligne », ni de « toujours dans le bus ? »
+    // tant qu'il roule ; on ne redemande que s'il semble marcher (descendu pendant la déviation)
+    detour: Boolean(r.detour),
+    askStillIn: r.detour ? off >= OFF_ROUTE_ASK_MS && ground != null && ground < 2.5 : off >= OFF_ROUTE_ASK_MS,
+    far: !r.detour && r.offset > FAR_M,
     atTerminus: arrived,
     walkingOff: off >= WALK_END_MS && ground != null && ground < 2.5,
     // sens inconnu (le passager ne l'a pas donné) et toujours incertain après 1 min de trajet

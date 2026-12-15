@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import L from 'leaflet';
-import { CircleMarker, MapContainer, Polyline, TileLayer, useMap, useMapEvents } from 'react-leaflet';
+import { CircleMarker, MapContainer, Marker, Polyline, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import BusTrack from '../components/BusTrack.jsx';
 import SmoothBus from '../components/SmoothBus.jsx';
 import { Header, Icon, LineBadge } from '../components/ui.jsx';
@@ -164,7 +164,7 @@ function Follow({ pos, follow, setFollow }) {
 }
 
 function EnCours({ onEnd }) {
-  const { network, trip, tripInfo, tripLive, location, locStatus, vehicles, endTrip, stillIn, setTripDir, updateTrip, setToast, connected } = useApp();
+  const { network, trip, tripInfo, tripLive, location, locStatus, vehicles, endTrip, stillIn, setTripDir, setDetour, updateTrip, setToast, connected } = useApp();
   const navigate = useNavigate();
   const line = network.linesById.get(trip.lineId);
   const g = network.geoms.get(`${trip.lineId}:${trip.dir}`);
@@ -254,14 +254,38 @@ function EnCours({ onEnd }) {
     const out = await endTrip();
     onEnd({ ...out, reason, lineId: line.id });
   };
+  // Fin automatique prudente : on ne ferme jamais un trajet sur une simple supposition.
+  // - terminus : seulement d'après le vrai GPS (le bus « estimé » s'arrête au terminus mais ne ferme rien) ;
+  // - marche hors du tracé (détour + bouchon y ressemble) : on demande d'abord, fin après 10 min sans réponse ;
+  // - plus de position : le temps écran éteint ne compte pas ; on demande après 3 min, fin après 10 min.
+  const ASK_MS = 3 * 60_000;
+  const END_MS = 10 * 60_000;
+  const walkSince = useRef(null);
+  const staleMs = useRef(0);
+  const lastTick = useRef(Date.now());
+  const [askGps, setAskGps] = useState(false);
   useEffect(() => {
     if (tripLive?.atTerminus) finish('terminus');
-    else if (tripLive?.walkingOff) finish('marche');
+    if (tripLive?.walkingOff) walkSince.current ??= Date.now();
+    else walkSince.current = null;
   }, [tripLive]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (location?.source === 'gps' && location.t && now - location.t > 5 * 60_000) finish('gps');
-    if (estimated && lastGood.current && progress >= g.stopProgress[g.stopProgress.length - 1] - 40) finish('terminus');
+    const dt = Math.min(now - lastTick.current, 5000); // un réveil après une longue veille ne compte que pour un tick
+    lastTick.current = now;
+    const visible = document.visibilityState === 'visible';
+    if (!estimated || locStatus === 'denied') staleMs.current = 0; // GPS revenu (ou refusé : le passager recale à la main)
+    else if (visible) staleMs.current += dt;
+    if (staleMs.current >= ASK_MS && !askGps) setAskGps(true);
+    if (!estimated && askGps) setAskGps(false);
+    if (staleMs.current >= END_MS) finish('gps');
+    if (walkSince.current && visible && now - walkSince.current >= END_MS) finish('marche');
   }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
+  const stillHere = () => {
+    staleMs.current = 0;
+    walkSince.current = null;
+    setAskGps(false);
+    stillIn();
+  };
 
   // « Tu sembles loin de la ligne » : « Oui » cache la question tant qu'on reste loin
   const [farOk, setFarOk] = useState(false);
@@ -270,6 +294,25 @@ function EnCours({ onEnd }) {
     ending.current = true;
     await endTrip();
     navigate('/dans-le-bus', { replace: true });
+  };
+
+  // Itinéraire modifié (la SOTRA change des tracés sans que l'app le sache) : le passager a confirmé qu'il est
+  // dans ce bus ; hors du tracé, le bus est montré à sa vraie position, avec la route réellement suivie.
+  const detourMode = Boolean(trip.detour) && Boolean(tripLive) && !tripLive.onRoute && !estimated && location?.source === 'gps';
+  const trail = useRef([]);
+  const [, setTrailN] = useState(0);
+  useEffect(() => {
+    if (!detourMode || !location) return;
+    const last = trail.current[trail.current.length - 1];
+    if (last && distance({ lat: last[0], lng: last[1] }, location) < 15) return;
+    trail.current = [...trail.current, [location.lat, location.lng]].slice(-400);
+    setTrailN(trail.current.length);
+    setBusPos({ lat: location.lat, lng: location.lng });
+  }, [detourMode, location]); // eslint-disable-line react-hooks/exhaustive-deps
+  const confirmDetour = () => {
+    setFarOk(true);
+    setDetour();
+    setToast({ title: 'On te suit', body: `Le ${line.id} a changé d'itinéraire : ta vraie route est affichée, et les autres passagers voient le bus là où il est.` });
   };
 
   const earned = tripLive?.earned || 0;
@@ -287,7 +330,7 @@ function EnCours({ onEnd }) {
               ? <><span className="dot est" /> Estimé · GPS indisponible</>
               : !dirSure
                 ? <><span className="dot" /> Sens en cours de détection…</>
-                : <><span className="dot" /> En direct · {riders} passager{riders > 1 ? 's' : ''} partage{riders > 1 ? 'nt' : ''} ce bus</>}
+                : <><span className="dot" /> En direct{detourMode ? ' · itinéraire modifié' : ` · ${riders} passager${riders > 1 ? 's' : ''} partage${riders > 1 ? 'nt' : ''} ce bus`}</>}
           </div>
         </div>
         <div className="dlb-points" aria-label={`${earned} points gagnés`}>+{earned}<span> pts</span></div>
@@ -312,7 +355,10 @@ function EnCours({ onEnd }) {
             const passed = s.i < currentIdx;
             return <CircleMarker key={s.id} center={[st.lat, st.lng]} radius={s.id === trip.destId && destSet ? 8 : 5} pathOptions={{ color: passed ? '#9AA0A6' : '#17181A', weight: 3, fillColor: s.id === trip.destId && destSet ? '#1D4ED8' : '#fff', fillOpacity: 1 }} />;
           })}
-          <SmoothBus g={g} progress={progress} lat={p0.lat} lng={p0.lng} icon={icon} zIndexOffset={900} onMove={setBusPos} />
+          {trail.current.length > 1 && <Polyline positions={trail.current} pathOptions={{ color: line.color, weight: 5, dashArray: '2 9', opacity: 0.9 }} />}
+          {detourMode
+            ? <Marker position={[location.lat, location.lng]} icon={icon} zIndexOffset={900} />
+            : <SmoothBus g={g} progress={progress} lat={p0.lat} lng={p0.lng} icon={icon} zIndexOffset={900} onMove={setBusPos} />}
           <Follow pos={busPos} follow={follow} setFollow={setFollow} />
         </MapContainer>
         {!follow && <button className="btn dlb-recenter" onClick={() => setFollow(true)}><Icon name="locate" size={18} color="#fff" /> Recentrer</button>}
@@ -323,9 +369,10 @@ function EnCours({ onEnd }) {
       <div className="dlb-ask">
         {tripLive?.far && !farOk && (
           <div className="card col" role="alert" style={{ gap: 10, border: '2px solid var(--accent)' }}>
-            <div style={{ fontWeight: 700, fontSize: 16 }}>Tu sembles loin de la ligne {line.id}. Tu es sûr du numéro ?</div>
+            <div style={{ fontWeight: 700, fontSize: 16 }}>Tu es loin du tracé habituel du {line.id}.</div>
+            <div className="small">Le bus a peut-être changé d'itinéraire, ou ce n'est pas le bon numéro.</div>
             <div className="row" style={{ gap: 8 }}>
-              <button className="btn grow" onClick={() => setFarOk(true)}>Oui</button>
+              <button className="btn grow" onClick={confirmDetour}>Je suis dans le {line.id}, suis-moi</button>
               <button className="btn ghost grow" onClick={changeLine}>Changer de ligne</button>
             </div>
           </div>
@@ -342,9 +389,24 @@ function EnCours({ onEnd }) {
           <div className="card col" role="alert" style={{ gap: 10, border: '2px solid var(--accent)' }}>
             <div style={{ fontWeight: 700, fontSize: 16 }}>Tu es toujours dans le {line.id} ?</div>
             <div className="row" style={{ gap: 8 }}>
-              <button className="btn grow" onClick={stillIn}>Oui</button>
+              <button className="btn grow" onClick={stillHere}>Oui</button>
               <button className="btn ghost grow" onClick={() => finish('descendu')}>Non, je suis descendu</button>
             </div>
+          </div>
+        )}
+        {askGps && !(tripLive?.askStillIn && !tripLive?.far) && (
+          <div className="card col" role="alert" style={{ gap: 10, border: '2px solid var(--accent)' }}>
+            <div style={{ fontWeight: 700, fontSize: 16 }}>On ne reçoit plus ta position. Tu es toujours dans le {line.id} ?</div>
+            <div className="row" style={{ gap: 8 }}>
+              <button className="btn grow" onClick={stillHere}>Oui</button>
+              <button className="btn ghost grow" onClick={() => finish('descendu')}>Non, je suis descendu</button>
+            </div>
+          </div>
+        )}
+        {detourMode && (
+          <div className="banner info">
+            <Icon name="bus" size={18} />
+            <span><strong>Itinéraire modifié :</strong> on te suit sur ta vraie route (pointillés). Les minutes d'arrivée sont approximatives jusqu'au retour sur le tracé.</span>
           </div>
         )}
         {estimated && (
@@ -403,8 +465,8 @@ function EnCours({ onEnd }) {
 // ---------------------------------------------------------------------------------------------
 const REASONS = {
   terminus: 'Terminus atteint.',
-  marche: 'On dirait que tu es descendu : trajet terminé.',
-  gps: 'Plus de position depuis 5 minutes : trajet terminé.',
+  marche: 'Tu sembles marcher loin de la ligne depuis 10 minutes, sans réponse : trajet terminé.',
+  gps: 'Plus de position depuis 10 minutes, sans réponse : trajet terminé.',
   descendu: null
 };
 

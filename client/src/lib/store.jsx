@@ -109,7 +109,7 @@ export function AppProvider({ children }) {
     s.on('connect', () => {
       setConnected(true);
       const t = tripRef.current;
-      if (t) s.emit('trip:start', { lineId: t.lineId, dir: t.dir }, (out) => { if (out?.session) ensureSession(true).catch(() => {}); });
+      if (t) s.emit('trip:start', { lineId: t.lineId, dir: t.dir, detour: Boolean(t.detour) }, (out) => { if (out?.session) ensureSession(true).catch(() => {}); });
     });
     s.on('disconnect', () => setConnected(false));
     s.on('vehicles', setLiveVehicles);
@@ -529,6 +529,13 @@ export function AppProvider({ children }) {
     socketRef.current?.emit('trip:dir', { dir });
   }, [network, updateTrip]);
 
+  // « Le bus a changé d'itinéraire, je suis bien dedans » : suivi sur sa vraie route (gardé après reconnexion)
+  const setDetour = useCallback(() => {
+    updateTrip({ detour: true });
+    setTripLive((x) => (x ? { ...x, detour: true, far: false, askStillIn: false } : x));
+    socketRef.current?.emit('trip:detour', { on: true });
+  }, [updateTrip]);
+
   // « Oui, je suis toujours dans le bus »
   const stillIn = useCallback(() => {
     setTripLive((x) => (x ? { ...x, askStillIn: false } : x));
@@ -573,7 +580,7 @@ export function AppProvider({ children }) {
   const value = {
     uid, network, netError, vehicles, reports, connected, user, refreshUser, favorites, saveFavorites, updateProfile,
     onboarded, finishOnboarding, settings, setSettings, favLines, toggleFavLine,
-    location, locStatus, trip, tripInfo, tripLive, stillIn, setTripDir, startTrip, endTrip, updateTrip,
+    location, locStatus, trip, tripInfo, tripLive, stillIn, setTripDir, setDetour, startTrip, endTrip, updateTrip,
     notifications, notify, toast, setToast, setNotifications, watched, busAlert, setBusAlert, wakeAlert, setWakeAlert, plan, setPlan
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

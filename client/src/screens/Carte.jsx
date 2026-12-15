@@ -237,8 +237,10 @@ export default function Carte() {
               <Tooltip direction="top" offset={[0, -6]}>{s.name}</Tooltip>
             </CircleMarker>
           ))}
-          {shownBuses.map((v) => (
-            <SmoothBus key={v.id} g={network.geoms.get(`${v.lineId}:${v.dir}`)} progress={v.progress} lat={v.lat} lng={v.lng} ms={v.estimated ? 2000 : 2200} icon={busIcon(v, arrivingIds.has(v.id))} zIndexOffset={arrivingIds.has(v.id) ? 700 : v.estimated ? 0 : 500} onClick={() => setSelectedBus(v.id)} />
+          {shownBuses.map((v) => (v.detour
+            // bus dévié (itinéraire modifié) : à sa vraie position, pas sur l'ancien tracé
+            ? <Marker key={v.id} position={[v.lat, v.lng]} icon={busIcon(v, false)} zIndexOffset={500} eventHandlers={{ click: () => setSelectedBus(v.id) }} />
+            : <SmoothBus key={v.id} g={network.geoms.get(`${v.lineId}:${v.dir}`)} progress={v.progress} lat={v.lat} lng={v.lng} ms={v.estimated ? 2000 : 2200} icon={busIcon(v, arrivingIds.has(v.id))} zIndexOffset={arrivingIds.has(v.id) ? 700 : v.estimated ? 0 : 500} onClick={() => setSelectedBus(v.id)} />
           ))}
           {reports.map((r) => (
             <Marker key={r.id} position={[r.lat, r.lng]} icon={reportIcon(r)} zIndexOffset={r.type === 'controleur' ? 800 : 300}>
@@ -311,7 +313,7 @@ export default function Carte() {
                   <div style={{ fontWeight: 600, fontSize: 16 }}>Vers {dirLabel(bus.lineId, bus.dir)}</div>
                   <div className="small" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <LiveDot live={!bus.estimated} />
-                    {bus.estimated ? 'Position estimée d\'après les horaires' : `En direct · ${bus.riders} passager${bus.riders > 1 ? 's' : ''} partage${bus.riders > 1 ? 'nt' : ''}`}
+                    {bus.estimated ? 'Position estimée d\'après les horaires' : `En direct · ${bus.riders} passager${bus.riders > 1 ? 's' : ''} partage${bus.riders > 1 ? 'nt' : ''}${bus.detour ? ' · itinéraire modifié' : ''}`}
                   </div>
                 </div>
                 <button className="iconbtn" aria-label="Fermer" onClick={() => setSelectedBus(null)}><Icon name="close" size={18} /></button>

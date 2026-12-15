@@ -1,9 +1,19 @@
 import { LINES } from './data/network.js';
-import { distance, pointAt, project } from './geo.js';
+import { bearing as bearingDeg, distance, pointAt, project } from './geo.js';
 import {
   allGeometries, geom, indexInGeom, inService, linesById, nearestStops, nextServiceStart, speedMs, stopsById, travelSec
 } from './network.js';
-import { clusterByProgress, riderStatus, smoothedSpeed, trackPoint } from './live.js';
+import { clusterByProgress, OFF_ROUTE_M, riderStatus, SAME_BUS_M, smoothedSpeed, trackPoint } from './live.js';
+
+/** Passagers d'un bus dévié : regroupés par distance réelle (le tracé ne sert plus), à moins de SAME_BUS_M. */
+function clusterByDistance(list) {
+  const out = [];
+  for (const r of list) {
+    const c = out.find((k) => distance(k[0], r) < SAME_BUS_M);
+    if (c) c.push(r); else out.push([r]);
+  }
+  return out;
+}
 import { track, trackLine } from './stats.js';
 import { addPoints, getUser, isEstablished, reports as storedReports, save, setReports } from './store.js';
 
@@ -49,12 +59,13 @@ const CONFIRMS_PAID_PER_REPORT = 5; // confirmations qui rapportent des points �
 const inArea = (lat, lng) => lat >= AREA.minLat && lat <= AREA.maxLat && lng >= AREA.minLng && lng <= AREA.maxLng;
 /** userId -> trajet interrompu par une coupure de connexion, en attente de reconnexion */
 const paused = new Map();
-const RESUME_WINDOW_MS = 2 * 60_000;
+// écran éteint ou réseau coupé dans le bus : le trajet (arrêts parcourus, points) attend 10 min la reconnexion
+const RESUME_WINDOW_MS = 10 * 60_000;
 
 // ---------------------------------------------------------------------------
 // Passagers (trajets partagés)
 // ---------------------------------------------------------------------------
-export function startTrip(socketId, { userId, lineId, dir }, now = Date.now()) {
+export function startTrip(socketId, { userId, lineId, dir, detour }, now = Date.now()) {
   // sens : celui choisi par le passager, ou null = détecté d'après son GPS
   const chosen = dir === null || dir === undefined || dir === 'auto' || dir === '' ? null : Number(dir);
   if (!linesById.has(String(lineId)) || (chosen != null && !geom(String(lineId), chosen))) return { error: 'Cette ligne n\'existe pas. Vérifie le numéro sur le bus.' };
@@ -88,6 +99,7 @@ export function startTrip(socketId, { userId, lineId, dir }, now = Date.now()) {
     lastCredit: resumed?.lastCredit ?? now,
     history: resumed?.history ?? [],
     offRouteSince: null,
+    detour: Boolean(detour || resumed?.detour), // itinéraire modifié, confirmé par le passager
     status: 'actif',
     stopSpan: resumed?.stopSpan ?? null, // { dir, first, max } : index des arrêts parcourus
     stopsDone: resumed?.stopsDone ?? 0,
@@ -161,6 +173,18 @@ const tripTotals = (r) => ({ stopsDone: r.stopsDone || 0, earned: r.earned || 0,
 export function confirmStillIn(socketId, now = Date.now()) {
   const r = riders.get(socketId);
   if (!r) return null;
+  if (r.offRouteSince) r.offRouteSince = now;
+  return { ok: true };
+}
+
+/**
+ * « Le bus a changé d'itinéraire, je suis bien dedans » : on le suit sur sa vraie route
+ * (la SOTRA modifie des tracés sans que l'app le sache).
+ */
+export function setRiderDetour(socketId, on = true, now = Date.now()) {
+  const r = riders.get(socketId);
+  if (!r) return { error: 'Pas de trajet en cours' };
+  r.detour = Boolean(on);
   if (r.offRouteSince) r.offRouteSince = now;
   return { ok: true };
 }
@@ -406,9 +430,27 @@ export function computeVehicles(now = Date.now()) {
     const line = linesById.get(g.lineId);
     if (line.suspended) continue; // ligne suspendue : aucun bus
     const factor = speedFactor(g.lineId);
-    const live = [...riders.values()]
+    const onLine = [...riders.values()]
       // sens sûr (détecté) ou donné par le passager : pas de bus affiché dans le mauvais sens
-      .filter((r) => r.lineId === g.lineId && r.dir === g.dir && (r.dirSure || r.dirChosen != null) && r.t && now - r.t < RIDER_TIMEOUT_MS && r.offset < MAX_OFFSET_M);
+      .filter((r) => r.lineId === g.lineId && r.dir === g.dir && (r.dirSure || r.dirChosen != null) && r.t && now - r.t < RIDER_TIMEOUT_MS);
+    // bus dévié (confirmé par un passager) et hors du tracé : affiché là où il est vraiment, pas sur l'ancien tracé
+    const detoured = onLine.filter((r) => r.detour && r.offset > OFF_ROUTE_M);
+    const live = onLine.filter((r) => !detoured.includes(r) && r.offset < MAX_OFFSET_M);
+    for (const c of clusterByDistance(detoured)) {
+      const lat = c.reduce((s, r) => s + r.lat, 0) / c.length;
+      const lng = c.reduce((s, r) => s + r.lng, 0) / c.length;
+      const h = c[0].history || [];
+      const a = h[h.length - 2], b = h[h.length - 1];
+      const v = makeVehicle(g, line, {
+        id: `live-${[...c.map((r) => r.socketId)].sort()[0]}`,
+        progress: c.reduce((s, r) => s + r.progress, 0) / c.length,
+        speed: measuredSpeed(c) ?? g.speed * factor,
+        riders: c.length,
+        estimated: false,
+        updatedAt: Math.max(...c.map((r) => r.t))
+      }, now);
+      vehicles.push({ ...v, lat, lng, heading: a && b ? Math.round(bearingDeg(a, b)) : v.heading, detour: true });
+    }
 
     // Regroupement des passagers proches (même ligne, même sens, moins de 150 m) = un même bus
     const clusters = clusterByProgress(live);

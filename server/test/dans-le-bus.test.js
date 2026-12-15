@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.DB_FILE = path.join(os.tmpdir(), `gbebus-test-dlb-${process.pid}.json`);
-const { pointAt, project } = await import('../src/geo.js');
+const { distance, pointAt, project } = await import('../src/geo.js');
 const { geom } = await import('../src/network.js');
 const rt = await import('../src/realtime.js');
 
@@ -123,6 +123,40 @@ test('le passager choisit le sens : le choix tient, sauf vrai trajet dans l\'aut
   const { st: later } = ride('dlb-dir', start + 9 * 30, 10, t + 5000);
   assert.equal(later.dir, 1);
   rt.endTrip('dlb-dir');
+});
+
+test('bus dévié (itinéraire modifié par la SOTRA) : suivi sur sa vraie route, sans questions', () => {
+  rt.startTrip('dlb-dev', { userId: 'test-dlb-user-dev', lineId: LINE, dir: 1 });
+  const start = g.stopProgress[2];
+  const { t } = ride('dlb-dev', start, 6, T0);
+  const p0 = at(start + 6 * 30);
+  const b = awayBearing(p0);
+  // le bus quitte son tracé à vitesse de bus (8 m/s), jusqu'à environ 500 m
+  const away = (k) => step(p0, b, Math.min(500, k * 40));
+  let st = null;
+  for (let k = 1; k <= 13; k++) st = rt.updateTripPosition('dlb-dev', away(k), t + k * 5000);
+  assert.equal(st.far, true, 'avant confirmation : « Tu sembles loin de la ligne »');
+  const t1 = t + 13 * 5000;
+  assert.deepEqual(rt.setRiderDetour('dlb-dev', true, t1), { ok: true });
+  // il roule encore 4 min sur sa nouvelle route (8 m/s), toujours loin du tracé
+  let pos = away(13);
+  for (let k = 1; k <= 48; k++) {
+    // la nouvelle route serpente : on garde la direction qui reste loin du tracé
+    const next = [0, 30, -30, 60, -60, 90, -90].map((d) => step(pos, (b + 90 + d + 360) % 360, 40)).find((q) => project(g.poly, q).offset > 350) || step(pos, b, 40);
+    pos = next;
+    st = rt.updateTripPosition('dlb-dev', pos, t1 + k * 5000);
+  }
+  const now = t1 + 48 * 5000;
+  assert.equal(st.detour, true);
+  assert.equal(st.far, false, 'plus de « loin de la ligne »');
+  assert.equal(st.askStillIn, false, 'pas de « toujours dans le bus ? » tant qu\'il roule');
+  assert.equal(st.walkingOff, false);
+  assert.equal(st.dirSure, true, 'le sens déjà détecté reste sûr hors du tracé');
+  assert.equal(st.askDir, false, 'pas de « Ton 770 va vers où ? »');
+  const bus = liveOn(now).find((v) => v.detour);
+  assert.ok(bus, 'le bus dévié est visible en direct');
+  assert.ok(distance(bus, pos) < 30, `affiché à sa vraie position (écart ${Math.round(distance(bus, pos))} m), pas sur l'ancien tracé`);
+  rt.endTrip('dlb-dev');
 });
 
 test('marche hors du tracé pendant 3 min : trajet terminé automatiquement', () => {
