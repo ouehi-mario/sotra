@@ -72,6 +72,9 @@ export function statsDay(key) {
 }
 export const statsDays = () => db.stats?.days || {};
 
+/** Déviations confirmées par les passagers, par ligne et sens (anonymes, voir detours.js). */
+export const detourStore = () => (db.detours ??= {});
+
 /** Plafond de points gagnés par jour et par compte (trajets, signalements, votes) : limite la triche par script. */
 export const DAILY_POINTS_MAX = 300;
 

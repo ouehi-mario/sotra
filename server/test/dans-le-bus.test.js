@@ -9,6 +9,7 @@ process.env.DB_FILE = path.join(os.tmpdir(), `gbebus-test-dlb-${process.pid}.jso
 const { distance, pointAt, project } = await import('../src/geo.js');
 const { geom } = await import('../src/network.js');
 const rt = await import('../src/realtime.js');
+const { detourSummary } = await import('../src/detours.js');
 
 const LINE = '770';
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
@@ -157,6 +158,53 @@ test('bus dévié (itinéraire modifié par la SOTRA) : suivi sur sa vraie route
   assert.ok(bus, 'le bus dévié est visible en direct');
   assert.ok(distance(bus, pos) < 30, `affiché à sa vraie position (écart ${Math.round(distance(bus, pos))} m), pas sur l'ancien tracé`);
   rt.endTrip('dlb-dev');
+
+  // enregistrée pour la page admin, sans identifiant ni position exacte
+  const d = detourSummary(now).find((x) => x.lineId === LINE && x.dir === 1);
+  assert.ok(d, 'déviation enregistrée');
+  assert.equal(d.trips, 1);
+  assert.ok(d.from, 'arrêt où le bus quitte son tracé');
+  assert.ok(d.points.length >= 10, `${d.points.length} cases parcourues`);
+  assert.ok(d.points.every(([la, ln, n]) => Math.abs(la / 0.0005 - Math.round(la / 0.0005)) < 1e-6 && Math.abs(ln / 0.0005 - Math.round(ln / 0.0005)) < 1e-6 && n === 1), 'positions arrondies à la grille');
+  assert.ok(d.usual.length > 10, 'tracé habituel pour la carte');
+  assert.ok(!JSON.stringify(d).includes('test-dlb-user'), 'aucun identifiant de passager');
+});
+
+test('déviations : un trajet compté une fois, arrêt de retour sur le tracé, rien sans confirmation', () => {
+  const before = detourSummary(T0 + 3_600_000).find((x) => x.lineId === LINE && x.dir === 0)?.trips || 0;
+  const g0 = geom(LINE, 0);
+  const at0 = (m) => pointAt(g0.poly, m);
+  rt.startTrip('dlb-dv2', { userId: 'test-dlb-user-dv2', lineId: LINE, dir: 0, detour: true }, T0);
+  const start = g0.stopProgress[3];
+  let t = T0;
+  for (let k = 0; k < 6; k++) rt.updateTripPosition('dlb-dv2', at0(start + k * 30), (t += 5000));
+  const awayFrom = (p) => {
+    for (let x = 0; x < 360; x += 15) if (project(g0.poly, step(p, x, 600)).offset > 350) return x;
+    throw new Error('pas de direction hors du tracé');
+  };
+  // deux sorties du tracé pendant le même trajet, avec un retour entre les deux
+  for (const m of [start + 150, start + 600]) {
+    const p = at0(m);
+    const bb = awayFrom(p);
+    for (let k = 1; k <= 10; k++) assert.equal(rt.updateTripPosition('dlb-dv2', step(p, bb, Math.min(500, k * 40)), (t += 5000)).rejected, undefined);
+    t += 60_000;
+    assert.equal(rt.updateTripPosition('dlb-dv2', at0(m + 300), t).rejected, undefined);
+    for (let k = 1; k <= 3; k++) rt.updateTripPosition('dlb-dv2', at0(m + 300 + k * 30), (t += 5000));
+  }
+  const p0 = at0(start + 150);
+  const b = awayFrom(p0);
+  rt.endTrip('dlb-dv2');
+  // un passager qui n'a pas confirmé l'itinéraire modifié n'enregistre rien
+  rt.startTrip('dlb-dv3', { userId: 'test-dlb-user-dv3', lineId: LINE, dir: 0 }, t);
+  for (let k = 0; k < 4; k++) rt.updateTripPosition('dlb-dv3', at0(start + k * 30), (t += 5000));
+  for (let k = 1; k <= 10; k++) rt.updateTripPosition('dlb-dv3', step(p0, b, Math.min(500, k * 40)), (t += 5000));
+  rt.endTrip('dlb-dv3');
+
+  const d = detourSummary(t).find((x) => x.lineId === LINE && x.dir === 0);
+  assert.equal(d.trips, before + 1, 'un seul trajet malgré deux sorties');
+  assert.ok(d.to, 'arrêt où le bus rejoint son tracé');
+  assert.ok(d.points.every(([, , n]) => n === 1), 'une case n\'est comptée qu\'une fois par trajet');
+  assert.ok(d.toward, 'direction affichée');
 });
 
 test('marche hors du tracé pendant 3 min : trajet terminé automatiquement', () => {

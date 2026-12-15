@@ -213,6 +213,15 @@ select.input { appearance: auto; }
 .admin-table td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
 .minibar { display: block; height: 8px; min-width: 2px; border-radius: 4px; background: var(--accent); opacity: 0.75; }
 .admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+.detours { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(300px, 1.4fr); gap: 12px; align-items: start; }
+@media (max-width: 720px) { .detours { grid-template-columns: 1fr; } }
+.detours > .col { max-height: 380px; overflow-y: auto; }
+.detour-item { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: #fff; font: inherit; color: inherit; cursor: pointer; }
+.detour-item.on { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(232, 89, 12, 0.15); }
+.detour-line { color: #fff; border-radius: 6px; padding: 1px 7px; font-size: 13px; }
+.detour-map { position: relative; height: 380px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
+.detour-legend { position: absolute; left: 8px; bottom: 8px; z-index: 500; background: rgba(255, 255, 255, 0.92); border-radius: 8px; padding: 4px 8px; display: flex; align-items: center; gap: 6px; }
+.detour-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-left: 6px; }
 
 /* Champs départ / arrivée : bouton ✕ pour effacer */
 .inputwrap { position: relative; display: flex; align-items: center; }

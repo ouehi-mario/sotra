@@ -1,6 +1,7 @@
 // Page du propriétaire : indicateurs d'utilisation. Elle n'apparaît nulle part dans l'app :
 // on y va en tapant /admin, et il faut le code ADMIN_CODE du serveur. Les passagers ne voient rien.
 import { useCallback, useEffect, useState } from 'react';
+import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap } from 'react-leaflet';
 
 const KEY = 'gb_admin_code';
 const fmt = (n) => (n == null ? '–' : Number(n).toLocaleString('fr-FR'));
@@ -195,9 +196,80 @@ export default function Admin() {
         </section>
       </div>
 
+      <Detours list={stats.detours || []} />
+
       <section className="small" style={{ paddingBottom: 24 }}>
         Serveur en marche depuis {uptime(server.uptimeSec)} · {server.memoryMb} Mo de mémoire · Node {server.node} · chat IA {server.chatAI ? 'activé' : 'désactivé (pas de clé)'}
       </section>
+    </div>
+  );
+}
+
+const dateFr = (t) => new Date(t).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** Itinéraires modifiés que des passagers ont confirmés (« je suis dans le bus, suis-moi »). */
+function Detours({ list }) {
+  const [sel, setSel] = useState(0);
+  const d = list[Math.min(sel, list.length - 1)];
+  return (
+    <section className="card col" style={{ gap: 10 }}>
+      <div className="h2" style={{ fontSize: 15 }}>Déviations signalées (30 jours)</div>
+      <div className="small">Quand un bus quitte son tracé et qu'un passager confirme « je suis dedans », son vrai chemin est enregistré : sans identifiant, positions arrondies à environ 50 m.</div>
+      {!list.length ? <div className="small">Aucune déviation confirmée pour l'instant.</div> : (
+        <div className="detours">
+          <div className="col" style={{ gap: 6 }}>
+            {list.map((x, i) => (
+              <button key={`${x.lineId}:${x.dir}`} className={`detour-item${x === d ? ' on' : ''}`} onClick={() => setSel(i)}>
+                <span className="row" style={{ gap: 8 }}>
+                  <strong className="detour-line" style={{ background: x.color || 'var(--accent)' }}>{x.lineId}</strong>
+                  <span className="grow">{x.toward ? `vers ${x.toward}` : 'sens inconnu'}</span>
+                  <span className="small">{fmt(x.trips)} trajet{x.trips > 1 ? 's' : ''}</span>
+                </span>
+                <span className="small">
+                  {x.from ? `Quitte le tracé après ${x.from}` : 'Quitte le tracé'}
+                  {x.to ? ` · le rejoint à ${x.to}` : ''}
+                  {x.via.length ? ` · passe par ${x.via.join(', ')}` : ''}
+                </span>
+                <span className="small">Dernière fois {dateFr(x.last)}{x.first !== x.last && x.trips > 1 ? ` · depuis le ${new Date(x.first).toLocaleDateString('fr-FR')}` : ''}</span>
+              </button>
+            ))}
+          </div>
+          <DetourMap d={d} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FitTo({ d }) {
+  const map = useMap();
+  // recadre quand on choisit une autre déviation, pas à chaque actualisation (toutes les 10 s)
+  const id = `${d.lineId}:${d.dir}`;
+  useEffect(() => {
+    const pts = d.points.map(([la, ln]) => [la, ln]);
+    if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
+    else if (d.usual.length) map.fitBounds(d.usual, { padding: [20, 20] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, map]);
+  return null;
+}
+
+function DetourMap({ d }) {
+  const max = Math.max(1, ...d.points.map((p) => p[2]));
+  const color = d.color || '#E8590C';
+  return (
+    <div className="detour-map">
+      <MapContainer center={[5.33, -4.03]} zoom={13} style={{ height: '100%', width: '100%' }} attributionControl={false}>
+        <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19} />
+        {d.usual.length > 1 && <Polyline positions={d.usual} pathOptions={{ color: '#555', weight: 4, opacity: 0.55, dashArray: '6 8' }} />}
+        {d.points.map(([la, ln, n]) => (
+          <CircleMarker key={`${la},${ln}`} center={[la, ln]} radius={4 + 6 * (n / max)} pathOptions={{ color, fillColor: color, fillOpacity: 0.35 + 0.5 * (n / max), weight: 1 }}>
+            <Tooltip>{n} trajet{n > 1 ? 's' : ''}</Tooltip>
+          </CircleMarker>
+        ))}
+        <FitTo d={d} />
+      </MapContainer>
+      <div className="detour-legend small"><span style={{ borderTop: '3px dashed #555', width: 22, display: 'inline-block' }} /> tracé habituel <span className="detour-dot" style={{ background: color }} /> chemin réel (plus foncé = plus souvent)</div>
     </div>
   );
 }

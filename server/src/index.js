@@ -17,6 +17,7 @@ import {
   pauseTrip, REPORT_TYPES, setWatchers, startTrip, updateTripPosition, voteReport
 } from './realtime.js';
 import { addPoints, getUser, isEstablished, publicUser, REWARDS, save, signToken, verifyToken } from './store.js';
+import { detourSummary } from './detours.js';
 import { isBot, summary, trackChat, trackPeak, trackVisit } from './stats.js';
 
 const PORT = Number(process.env.PORT || 3001);
@@ -324,13 +325,16 @@ app.get('/api/admin/stats', (req, res) => {
   }
   adminFails.delete(req.ip);
   res.set('Cache-Control', 'no-store');
-  res.json(summary({
-    sockets: [...socketUsers.values()],
-    riders: liveRiders(),
-    reports: publicReports(),
-    startedAt: STARTED_AT,
-    chatEnabled: Boolean(process.env.OPENROUTER_API_KEY)
-  }));
+  res.json({
+    ...summary({
+      sockets: [...socketUsers.values()],
+      riders: liveRiders(),
+      reports: publicReports(),
+      startedAt: STARTED_AT,
+      chatEnabled: Boolean(process.env.OPENROUTER_API_KEY)
+    }),
+    detours: detourSummary()
+  });
 });
 
 // --- App web (après « npm run build ») ---------------------------------------

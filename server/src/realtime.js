@@ -14,6 +14,7 @@ function clusterByDistance(list) {
   }
   return out;
 }
+import { recordDetour } from './detours.js';
 import { track, trackLine } from './stats.js';
 import { addPoints, getUser, isEstablished, reports as storedReports, save, setReports } from './store.js';
 
@@ -100,6 +101,7 @@ export function startTrip(socketId, { userId, lineId, dir, detour }, now = Date.
     history: resumed?.history ?? [],
     offRouteSince: null,
     detour: Boolean(detour || resumed?.detour), // itinéraire modifié, confirmé par le passager
+    detourLog: resumed?.detourLog, // déviation en cours d'enregistrement (detours.js)
     status: 'actif',
     stopSpan: resumed?.stopSpan ?? null, // { dir, first, max } : index des arrêts parcourus
     stopsDone: resumed?.stopsDone ?? 0,
@@ -127,6 +129,7 @@ export function updateTripPosition(socketId, { lat, lng }, now = Date.now()) {
 
   const { dirChanged } = trackPoint(r, { lat, lng }, now);
   const offset = r.offset;
+  recordDetour(r, { lat, lng, off: offset > OFF_ROUTE_M }, now);
 
   // arrêts parcourus depuis la montée (dans le sens actuel)
   const g = geom(r.lineId, r.dir);
