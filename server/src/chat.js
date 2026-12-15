@@ -13,7 +13,13 @@ import { arrivals, computeVehicles, lineStatus, publicReports } from './realtime
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODELS = 'google/gemma-4-31b-it:free,nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free';
-const MODELS = (process.env.OPENROUTER_MODEL || DEFAULT_MODELS).split(',').map((m) => m.trim()).filter(Boolean).slice(0, 3);
+// Modèles gratuits seulement (« :free ») : un modèle payant mis par erreur dans OPENROUTER_MODEL est ignoré,
+// le chat ne peut donc jamais coûter d'argent. Limite d'OpenRouter : 20 messages/min et 50/jour (1000/jour
+// après un achat unique de 10 crédits) ; au-delà, l'assistant répond sans IA, à partir des données du réseau.
+const MODELS = (() => {
+  const free = (process.env.OPENROUTER_MODEL || DEFAULT_MODELS).split(',').map((m) => m.trim()).filter((m) => m.endsWith(':free'));
+  return (free.length ? free : DEFAULT_MODELS.split(',')).slice(0, 3);
+})();
 
 const mins = (sec) => Math.max(1, Math.round(sec / 60));
 const stopName = (id) => stopsById.get(id)?.name || id;
