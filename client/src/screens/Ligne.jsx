@@ -85,6 +85,10 @@ export default function Ligne() {
         {!line.suspended && !inThisBus && (
           <Link to={`/dans-le-bus?ligne=${encodeURIComponent(line.id)}`} className="dlb-inline"><Icon name="bus" size={16} /> Je suis déjà dans le {line.id} ›</Link>
         )}
+        {line.oldIds?.length > 0 && <div className="small">Anciennement ligne {line.oldIds.join(', ')} (nouveau numéro SOTRA).</div>}
+        {line.estimated && (
+          <div className="banner"><Icon name="alert" size={18} /><span><strong>Tracé estimé.</strong> Cette ligne de la liste SOTRA n'a pas encore de tracé précis : arrêts et chemin sont déduits de ses terminus. Si tu es dedans, dis-le à l'app (« Je suis dans le {line.id} ») : ton trajet aidera à le corriger.</span></div>
+        )}
         {line.suspended && (
           <div className="banner warn"><Icon name="alert" size={18} /><span><strong>Ligne suspendue</strong>{line.suspended.since ? ` depuis le ${new Date(`${line.suspended.since}T12:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}` : ''} : {line.suspended.reason}. Elle n'est proposée dans aucun itinéraire.</span></div>
         )}

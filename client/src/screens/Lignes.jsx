@@ -9,7 +9,7 @@ export default function Lignes() {
   const [query, setQuery] = useState('');
   const q = norm(query);
   const sorted = network.lines
-    .filter((l) => !q || norm(`${l.id} ${l.name} ${l.network}`).includes(q) || l.stops.some((id) => norm(network.stopsById.get(id)?.name).includes(q)))
+    .filter((l) => !q || norm(`${l.id} ${(l.oldIds || []).join(' ')} ${l.name} ${l.network}`).includes(q) || l.stops.some((id) => norm(network.stopsById.get(id)?.name).includes(q)))
     .sort((a, b) => Number(Boolean(a.suspended)) - Number(Boolean(b.suspended)) || Number(favLines.includes(b.id)) - Number(favLines.includes(a.id)));
   return (
     <div className="screen">
@@ -29,7 +29,7 @@ export default function Lignes() {
                 <LineBadge line={l} size="lg" />
                 <div className="grow">
                   <div style={{ fontWeight: 600, fontSize: 16 }}>{l.name} {favLines.includes(l.id) && <span style={{ color: 'var(--accent)' }}>★</span>}</div>
-                  <div className="small" style={{ fontSize: 12 }}>{l.network}{l.suspended && <strong style={{ color: '#B42318' }}> · Suspendue</strong>}</div>
+                  <div className="small" style={{ fontSize: 12 }}>{l.network}{l.oldIds?.length ? ` · ex-${l.oldIds.join(', ')}` : ''}{l.estimated ? ' · tracé estimé' : ''}{l.suspended &&<strong style={{ color: '#B42318' }}> · Suspendue</strong>}</div>
                   <div className="small" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3 }}>
                     <LiveDot live={live > 0} />
                     {live > 0 ? `${live} bus en direct` : `${vs.length} bus estimés`} · {l.directions[0].stopIds.length} arrêts{l.fare ? ` · ${fmtFare(l.fare)}` : ''}

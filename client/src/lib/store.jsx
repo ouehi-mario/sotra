@@ -85,7 +85,8 @@ export function AppProvider({ children }) {
     api.network()
       .then((n) => {
         const stopsById = new Map(n.stops.map((s) => [s.id, s]));
-        const linesById = new Map(n.lines.map((l) => [l.id, l]));
+        // ancien numéro (renumérotation SOTRA 2024) -> même ligne : « 205 » ouvre la 732
+        const linesById = new Map([...n.lines.flatMap((l) => (l.oldIds || []).map((o) => [o, l])), ...n.lines.map((l) => [l.id, l])]);
         const geoms = new Map();
         for (const l of n.lines) {
           for (const d of l.directions) {

@@ -10,6 +10,7 @@
     "simulate": "node simulator.js",
     "trace": "node scripts/rejouer-trace.js",
     "import-osm": "node scripts/import-osm.js",
+    "lignes-sotra": "node scripts/lignes-sotra.js",
     "agents": "node agents/index.js",
     "test": "node --test test/"
   },

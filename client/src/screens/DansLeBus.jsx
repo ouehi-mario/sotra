@@ -36,7 +36,7 @@ function Choix() {
 
   const query = q.trim();
   const matches = useMemo(() => (query
-    ? network.lines.filter((l) => l.id.startsWith(query))
+    ? network.lines.filter((l) => l.id.startsWith(query) || l.oldIds?.some((o) => o.startsWith(query))) // « 205 » trouve la 732 (ancien numéro)
       .sort((a, b) => a.id.length - b.id.length || a.id.localeCompare(b.id, 'fr', { numeric: true }))
       .slice(0, 6)
     : []), [network, query]);

@@ -658,7 +658,7 @@ export function itineraries(fromId, toId, factor = () => 1, deep = true) {
 // ---------------------------------------------------------------------------
 // Données publiques du réseau, envoyées à l'app
 // ---------------------------------------------------------------------------
-const OPERATORS = { monbus: 'SOTRA', express: 'SOTRA Express', navette: 'SOTRA Navette', wibus: 'SOTRA Wibus' };
+const OPERATORS = { monbus: 'SOTRA', express: 'SOTRA Express', navette: 'SOTRA Navette', wibus: 'SOTRA Wibus', urbain: 'SOTRA Urbain+', 'marche bus': 'SOTRA Marché bus' };
 /** Nom de l'opérateur tel que les passagers le disent. */
 export const operatorName = (network) => OPERATORS[norm(network)] || network || 'SOTRA';
 
@@ -695,6 +695,8 @@ export function publicNetwork() {
       color: l.color,
       fare: l.fare,
       suspended: l.suspended,
+      estimated: l.estimated || undefined, // tracé estimé : ligne absente d'OpenStreetMap
+      oldIds: l.oldIds.length ? l.oldIds : undefined, // ancien numéro (renumérotation SOTRA 2024)
       headwayMin: l.headwayMin,
       headwayKnown: l.headwayKnown,
       stops: l.stops,
