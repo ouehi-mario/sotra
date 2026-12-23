@@ -5,6 +5,9 @@ import 'leaflet/dist/leaflet.css';
 import './styles.css';
 import App from './App.jsx';
 import { AppProvider } from './lib/store.jsx';
+import { applyTheme, savedTheme } from './lib/theme.js';
+
+applyTheme(savedTheme());
 
 // Page du propriétaire : à part, sans l'app des passagers (pas de connexion temps réel, pas d'accueil)
 const Admin = lazy(() => import('./screens/Admin.jsx'));

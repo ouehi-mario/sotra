@@ -96,7 +96,7 @@ export default function Profil() {
             <div className="badges">
               {user.badges.map((b) => (
                 <div key={b.id} style={{ opacity: b.got ? 1 : 0.4 }}>
-                  <div className="circle" style={{ background: BADGE_STYLE[b.id].bg }}><Icon name={BADGE_STYLE[b.id].icon} size={24} /></div>
+                  <div className="circle" style={{ background: BADGE_STYLE[b.id].bg }}><Icon name={BADGE_STYLE[b.id].icon} size={24} color="#17181A" /></div>
                   {b.label}
                 </div>
               ))}
@@ -125,7 +125,7 @@ export default function Profil() {
                   {r.label}
                   {user.points < r.cost && <div className="small">encore {(r.cost - user.points).toLocaleString('fr-FR')} points</div>}
                 </div>
-                <button className="btn sm" style={user.points >= r.cost ? { background: 'var(--accent)' } : { background: '#fff', color: 'var(--muted)', border: '1px solid var(--line2)' }} onClick={() => redeem(r)}>
+                <button className="btn sm" style={user.points >= r.cost ? { background: 'var(--accent)' } : { background: 'var(--card)', color: 'var(--muted)', border: '1px solid var(--line2)' }} onClick={() => redeem(r)}>
                   {r.cost.toLocaleString('fr-FR')} pts
                 </button>
               </div>
@@ -158,11 +158,20 @@ export default function Profil() {
                   <button className={settings.locMode === 'gps' ? 'on' : ''} onClick={() => setSettings({ locMode: 'gps' })}>GPS du téléphone</button>
                   <button className={settings.locMode === 'demo' ? 'on' : ''} onClick={() => setSettings({ locMode: 'demo' })}>Mode démo</button>
                 </div>
-                {locStatus === 'denied' && <span className="small" style={{ color: '#B42318' }}>GPS refusé ou indisponible (le GPS demande une adresse https) : position de démo utilisée.</span>}
+                {locStatus === 'denied' && <span className="small" style={{ color: 'var(--danger)' }}>GPS refusé ou indisponible (le GPS demande une adresse https) : position de démo utilisée.</span>}
               </div>
               {(settings.locMode === 'demo' || locStatus === 'denied') && (
                 <PlaceInput stopsOnly id="demo-stop" label="Position de démo : je suis à" value={settings.demoStop} onChange={(v) => v && setSettings({ demoStop: v })} />
               )}
+              <hr style={{ border: 'none', borderTop: '1px solid var(--line)', margin: 0 }} />
+              <div className="field">Thème
+                <div className="seg" style={{ gridTemplateColumns: '1fr 1fr 1fr' }} role="group" aria-label="Thème">
+                  {[['auto', 'Automatique'], ['light', 'Clair'], ['dark', 'Sombre']].map(([v, label]) => (
+                    <button key={v} className={(settings.theme || 'auto') === v ? 'on' : ''} aria-pressed={(settings.theme || 'auto') === v} onClick={() => setSettings({ theme: v })}>{label}</button>
+                  ))}
+                </div>
+                <span className="small">Automatique : comme le réglage de ton téléphone.</span>
+              </div>
               <hr style={{ border: 'none', borderTop: '1px solid var(--line)', margin: 0 }} />
               <Link to="/notifications" className="row" style={{ color: 'var(--ink)' }}><Icon name="bell" size={20} /><span className="grow" style={{ fontWeight: 600 }}>Notifications</span><Icon name="back" size={16} style={{ transform: 'rotate(180deg)' }} /></Link>
             </div>

@@ -220,7 +220,7 @@ export default function Accueil() {
 
           {disruption && (
             <Link to="/" className="banner warn">
-              <Icon name="alert" size={20} color="#7A5300" />
+              <Icon name="alert" size={20} style={{ color: 'var(--warn-icon)' }} />
               <div className="grow"><strong>Ligne {disruption.lineId} perturbée</strong> : {disruption.label.toLowerCase()}{disruption.stopName ? ` vers ${disruption.stopName}` : ''}.</div>
             </Link>
           )}
@@ -265,9 +265,9 @@ export default function Accueil() {
               <h2 className="h2">Récents</h2>
               {lastTrips.map((r) => (
                 <Link key={`${r.from}>${r.to}`} to={`/itineraire?from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}`} className="card row" style={{ padding: '12px 14px', color: 'var(--ink)', gap: 10 }}>
-                  <Icon name="clock" size={18} color="#5E6166" />
+                  <Icon name="clock" size={18} style={{ color: 'var(--muted)' }} />
                   <div className="grow" style={{ fontSize: 14, fontWeight: 600 }}>{refName(network, r.from)} → {refName(network, r.to)}</div>
-                  <Icon name="back" size={16} color="#5E6166" style={{ transform: 'rotate(180deg)' }} />
+                  <Icon name="back" size={16} style={{ color: 'var(--muted)', transform: 'rotate(180deg)' }} />
                 </Link>
               ))}
             </section>
@@ -291,7 +291,7 @@ function PlanCard({ plan }) {
   return (
     <Link to="/mon-trajet" className="card col" style={{ gap: 8, color: 'var(--ink)', border: '2px solid var(--ink)' }}>
       <div className="row" style={{ gap: 8 }}>
-        <span className="tag" style={{ background: 'var(--ink)', color: '#fff' }}>Mon trajet</span>
+        <span className="tag" style={{ background: 'var(--inverse)', color: '#fff' }}>Mon trajet</span>
         <div className="row grow" style={{ gap: 4 }}>{plan.legs.map((l, k) => <LineBadge key={k} id={l.lineId} size="sm" />)}</div>
         {alert && <span aria-label="Alerte activée">🔔</span>}
         {wake && <span aria-label="Réveil activé">⏰</span>}
@@ -319,7 +319,7 @@ function FavTime({ opt, dark, onGo }) {
           {nb ? <><LiveDot live={!nb.estimated} />{nb.estimated ? 'Estimé' : 'En direct'} · puis {fmtMin(opt.rideSec)}</> : 'Aucun bus repéré'}
         </div>
       </div>
-      <button className="btn sm" style={{ background: '#fff', color: 'var(--ink)', height: 40 }} onClick={onGo}>Y aller</button>
+      <button className="btn sm" style={{ background: '#fff', color: '#17181A', height: 40 }} onClick={onGo}>Y aller</button>
     </div>
   );
 }

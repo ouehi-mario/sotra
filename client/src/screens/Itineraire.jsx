@@ -141,10 +141,10 @@ export default function Itineraire() {
               <div key={i} className="card col" style={{ gap: 12 }}>
                 <div className="row">
                   <div className="row grow" style={{ gap: 6 }}>
-                    {samePlan(plan, o) ? <Link to="/mon-trajet" className="tag" style={{ background: 'var(--ink)', color: '#fff' }}>✓ Mon trajet</Link> : i === 0 && <span className="tag">Conseillé</span>}
+                    {samePlan(plan, o) ? <Link to="/mon-trajet" className="tag" style={{ background: 'var(--inverse)', color: '#fff' }}>✓ Mon trajet</Link> : i === 0 && <span className="tag">Conseillé</span>}
                     {o.legs.map((l, k) => (
                       <span key={k} className="row" style={{ gap: 6 }}>
-                        {k > 0 && <Icon name="walk" size={16} color="#5E6166" />}
+                        {k > 0 && <Icon name="walk" size={16} style={{ color: 'var(--muted)' }} />}
                         <LineBadge id={l.lineId} size="md" />
                         {l.alt?.length > 0 && <span className="small">ou {l.alt.slice(0, 3).join(', ')}{l.alt.length > 3 ? '…' : ''}</span>}
                       </span>

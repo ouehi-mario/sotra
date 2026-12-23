@@ -166,7 +166,7 @@ export default function Chat() {
 
   return (
     <div className="screen">
-      <header className="row" style={{ padding: '12px 16px', background: '#fff', borderBottom: '1px solid var(--line)', gap: 10 }}>
+      <header className="row" style={{ padding: '12px 16px', background: 'var(--card)', borderBottom: '1px solid var(--line)', gap: 10 }}>
         <Link to="/trajets" className="iconbtn" aria-label="Retour" style={{ color: 'var(--ink)', marginLeft: -10 }}><Icon name="back" /></Link>
         <span style={{ width: 40, height: 40, borderRadius: 12, background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="bus" size={22} color="#fff" />
@@ -323,7 +323,7 @@ function ChatCard({ card }) {
           </Link>
         ))}
         {card.from ? (
-          <span className="small" style={card.warn ? { color: '#9A3412' } : undefined}>
+          <span className="small" style={card.warn ? { color: 'var(--accent-text)' } : undefined}>
             Depuis {card.from}{card.warn ? ' : ' : '. '}
             {card.warn ? <Link to="/profil" style={{ color: 'inherit', textDecoration: 'underline' }}>changer de position</Link> : 'Touche un arrêt pour le voir sur la carte.'}
           </span>

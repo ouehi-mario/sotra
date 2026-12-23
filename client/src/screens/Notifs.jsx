@@ -59,7 +59,7 @@ export default function Notifs() {
               const acts = (n.actions || []).filter((a) => !a.fresh || Date.now() - n.at < 20 * 60_000);
               return (
                 <div key={n.id} className="card row" role={n.url ? 'link' : undefined} style={{ alignItems: 'flex-start', padding: '10px 14px', cursor: n.url ? 'pointer' : undefined }} onClick={() => n.url && navigate(n.url)}>
-                  <span style={{ minWidth: 38, height: 38, borderRadius: 19, background: k.tint, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name={k.icon} size={18} /></span>
+                  <span style={{ minWidth: 38, height: 38, borderRadius: 19, background: k.tint, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name={k.icon} size={18} color="#17181A" /></span>
                   <div className="grow">
                     <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
                       <span style={{ fontWeight: 600, fontSize: 14 }}>{n.title}</span>
@@ -82,7 +82,7 @@ export default function Notifs() {
             <div className="label">Réglages</div>
             <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
               {SETTINGS.map((s, i) => (
-                <div key={s.key} className="row" style={{ padding: '10px 14px', borderTop: i ? '1px solid #EFEDE7' : 'none' }}>
+                <div key={s.key} className="row" style={{ padding: '10px 14px', borderTop: i ? '1px solid var(--line)' : 'none' }}>
                   <div className="grow">
                     <div style={{ fontWeight: 600, fontSize: 14 }}>{s.label}</div>
                     <div className="small">{s.hint}</div>

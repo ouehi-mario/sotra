@@ -91,7 +91,7 @@ function TripSetup() {
               <datalist id="trip-lines">
                 {network.lines.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </datalist>
-              {lineUnknown ? <span className="small" style={{ color: '#B42318' }}>Ligne inconnue : choisis dans la liste</span> : <span className="small">{line.name}</span>}
+              {lineUnknown ? <span className="small" style={{ color: 'var(--danger)' }}>Ligne inconnue : choisis dans la liste</span> : <span className="small">{line.name}</span>}
             </label>
             <div className="field">Sens
               <div className="seg" style={{ gridTemplateColumns: `repeat(${line.directions.length}, 1fr)` }}>
@@ -112,7 +112,7 @@ function TripSetup() {
             <span>Ta position est partagée <strong>seulement pendant ce trajet</strong>, de façon anonyme. Tu gagnes 2 points par minute.</span>
           </div>
           {settings.locMode === 'demo' && (
-            <div className="banner warn"><Icon name="alert" size={18} color="#7A5300" /><span>Mode démo : le bus avancera tout seul sur la ligne, sans GPS.</span></div>
+            <div className="banner warn"><Icon name="alert" size={18} style={{ color: 'var(--warn-icon)' }} /><span>Mode démo : le bus avancera tout seul sur la ligne, sans GPS.</span></div>
           )}
           {error && <div className="banner warn">{error}</div>}
           <button className="btn lg block accent" onClick={go} disabled={busy || !destValue || !ready || Boolean(lineUnknown)}>
@@ -177,7 +177,7 @@ function TripLive() {
 
   return (
     <div className="screen">
-      <section style={{ background: 'var(--ink)', color: '#fff', padding: '14px 20px 22px', borderRadius: '0 0 28px 28px', display: 'flex', flexDirection: 'column', gap: 16, flexShrink: 0 }}>
+      <section style={{ background: 'var(--inverse)', color: '#fff', padding: '14px 20px 22px', borderRadius: '0 0 28px 28px', display: 'flex', flexDirection: 'column', gap: 16, flexShrink: 0 }}>
         <div className="row" style={{ gap: 10 }}>
           <Link to="/" className="iconbtn" aria-label="Réduire" style={{ color: '#fff', marginLeft: -10 }}><Icon name="down" /></Link>
           <div className="grow small light" style={{ fontSize: 13 }}>Trajet en cours</div>
@@ -229,7 +229,7 @@ function TripLive() {
             </div>
           )}
           {tripInfo && !tripInfo.onRoute && !tripLive?.askStillIn && (
-            <div className="banner warn"><Icon name="alert" size={18} color="#7A5300" /><span>Tu sembles loin de la ligne {line.id}. Si tu es descendu, appuie sur « Je descends ».</span></div>
+            <div className="banner warn"><Icon name="alert" size={18} style={{ color: 'var(--warn-icon)' }} /><span>Tu sembles loin de la ligne {line.id}. Si tu es descendu, appuie sur « Je descends ».</span></div>
           )}
           {settings.notif.wake && (
             <div className="card row">

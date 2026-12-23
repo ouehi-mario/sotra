@@ -269,7 +269,7 @@ export default function Carte() {
 
         <div className="maptop">
           <label className="searchbar">
-            <Icon name="search" size={20} color="#5E6166" />
+            <Icon name="search" size={20} style={{ color: 'var(--muted)' }} />
             <span className="sr">Rechercher</span>
             <input value={query} onChange={(e) => typeQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && results[0]) { e.preventDefault(); pick(results[0]); } }} enterKeyHint="search" placeholder="Une ligne, un arrêt, une commune…" />
             {query && <button className="iconbtn" style={{ width: 32, height: 32 }} aria-label="Effacer" onClick={() => setQuery('')}><Icon name="close" size={16} /></button>}

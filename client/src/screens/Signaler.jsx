@@ -71,7 +71,7 @@ export default function Signaler() {
     : [];
 
   return (
-    <div className="screen" style={{ background: '#8D8A83' }}>
+    <div className="screen" style={{ background: 'var(--scrim)' }}>
       <div style={{ padding: 12 }}>
         {trip ? (
           <Link to="/trajet" className="card row" style={{ color: 'var(--ink)', padding: '12px 14px' }}>
@@ -86,13 +86,13 @@ export default function Signaler() {
         <div className="grab" />
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <h1 style={{ fontSize: 22 }}>Que se passe-t-il ?</h1>
-          <button className="iconbtn" style={{ background: '#F0EEE8' }} aria-label="Fermer" onClick={() => navigate(-1)}><Icon name="close" size={20} /></button>
+          <button className="iconbtn" style={{ background: 'var(--surface-2)' }} aria-label="Fermer" onClick={() => navigate(-1)}><Icon name="close" size={20} /></button>
         </div>
 
         <div className="grid4" role="radiogroup" aria-label="Type de signalement">
           {TYPES.map((t) => (
             <button key={t.id} role="radio" aria-checked={type === t.id} className={`repbtn ${type === t.id ? 'on' : ''}`} onClick={() => setType(t.id)}>
-              <span className="ic" style={{ background: REPORT_TINTS[t.id] }}><Icon name={REPORT_ICONS[t.id]} size={20} /></span>
+              <span className="ic" style={{ background: REPORT_TINTS[t.id] }}><Icon name={REPORT_ICONS[t.id]} size={20} color="#17181A" /></span>
               {t.label}
             </button>
           ))}
@@ -136,7 +136,7 @@ export default function Signaler() {
                 </div>
                 {voted[r.id] ? <span className="small">Merci !</span> : (
                   <>
-                    <button className="btn sm" style={{ background: '#fff', color: 'var(--green)', border: '1px solid var(--green)', height: 36 }} onClick={() => vote(r.id, true)}>Toujours là</button>
+                    <button className="btn sm" style={{ background: 'var(--card)', color: 'var(--green)', border: '1px solid var(--green)', height: 36 }} onClick={() => vote(r.id, true)}>Toujours là</button>
                     <button className="btn sm ghost" style={{ height: 36, color: 'var(--muted)' }} onClick={() => vote(r.id, false)}>Fini</button>
                   </>
                 )}

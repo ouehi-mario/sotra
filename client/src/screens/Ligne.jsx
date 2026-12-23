@@ -70,7 +70,7 @@ export default function Ligne() {
 
   return (
     <div className="screen">
-      <header style={{ background: '#fff', borderBottom: '1px solid var(--line)', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 12, flexShrink: 0 }}>
+      <header style={{ background: 'var(--card)', borderBottom: '1px solid var(--line)', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 12, flexShrink: 0 }}>
         <div className="row">
           <button className="iconbtn" aria-label="Retour" style={{ marginLeft: -8 }} onClick={() => navigate(-1)}><Icon name="back" /></button>
           <LineBadge line={line} size="lg" />
@@ -79,7 +79,7 @@ export default function Ligne() {
             <div className="small" style={{ marginTop: 2 }}>{line.directions[dir].stopIds.length} arrêts · {status ? `${status.vehicles} bus (${status.live} en direct)` : '…'}{line.fare ? ` · ${fmtFare(line.fare)}` : ''}{line.headwayKnown ? '' : ' · horaires estimés'}</div>
           </div>
           <button className="iconbtn" aria-label={fav ? 'Retirer des favoris' : 'Ajouter aux favoris'} aria-pressed={fav} onClick={() => toggleFavLine(line.id)}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill={fav ? '#E8590C' : 'none'} stroke={fav ? '#E8590C' : '#17181A'} strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9L12 3z" /></svg>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill={fav ? '#E8590C' : 'none'} stroke={fav ? '#E8590C' : 'currentColor'} strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9L12 3z" /></svg>
           </button>
         </div>
         {!line.suspended && !inThisBus && (
@@ -120,7 +120,7 @@ export default function Ligne() {
                     <div className="grow" style={{ fontSize: 15, fontWeight: me ? 700 : 500 }}>{s.name}</div>
                     <div className="small" style={{ fontSize: 13 }}>{s.etaSec != null ? fmtMin(s.etaSec) : i === stops.length - 1 ? 'terminus' : '—'}</div>
                   </div>
-                  {me && <span className="pill" style={{ background: 'var(--blue-soft)', color: '#1E3A8A' }}>{pick ? 'Tu montes ici' : 'Ton arrêt'}</span>}
+                  {me && <span className="pill" style={{ background: 'var(--blue-soft)', color: 'var(--blue-text)' }}>{pick ? 'Tu montes ici' : 'Ton arrêt'}</span>}
                   {pick === 'to' && can && <span className="pickhint">Descendre ici ›</span>}
                   {pick === 'from' && can && <span className="pickhint">Monter ici ›</span>}
                   {!pick && wakeAlert?.stopId === s.id && <span className="pill" style={{ background: 'var(--accent-soft)', color: 'var(--ink)' }}>⏰ Réveil activé</span>}
@@ -139,7 +139,7 @@ export default function Ligne() {
       </div>
 
       {pick ? (
-        <div className="col" style={{ padding: '10px 16px 12px', gap: 8, borderTop: '1px solid var(--line)', background: '#fff' }}>
+        <div className="col" style={{ padding: '10px 16px 12px', gap: 8, borderTop: '1px solid var(--line)', background: 'var(--card)' }}>
           <div style={{ fontWeight: 700, fontSize: 15 }}>{pick === 'from' ? 'Touche l\'arrêt où tu montes' : 'Touche l\'arrêt où tu descends'}</div>
           {pick === 'to' && (
             <div className="small">

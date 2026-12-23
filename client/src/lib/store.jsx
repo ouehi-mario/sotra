@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { api, deviceId, ensureSession, onSession, sessionToken } from './api.js';
+import { applyTheme } from './theme.js';
 import { distance, fmtMin, makePolyline, pointAt, project } from './geo.js';
 import { buildSearchIndex } from './places.js';
 import { planExpired } from './plan.js';
@@ -29,6 +30,7 @@ const DEFAULT_SETTINGS = {
   locMode: 'gps', // 'gps' ou 'demo'
   demoStop: '', // vide = arrêt par défaut du réseau (le plus desservi)
   alertAt: '2', // '1' arrêt, '2' arrêts, '5min'
+  theme: 'auto', // 'auto' (comme le téléphone), 'light' ou 'dark'
   notif: { bus: true, ctrl: true, perturb: true, wake: true, rappel: false }
 };
 
@@ -172,6 +174,7 @@ export function AppProvider({ children }) {
     setSettingsState((s) => {
       const next = { ...s, ...patch, notif: { ...s.notif, ...(patch.notif || {}) } };
       store('gb_settings', next);
+      if (patch.theme) applyTheme(next.theme);
       return next;
     });
   }, []);

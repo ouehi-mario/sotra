@@ -92,7 +92,7 @@ function Choix() {
               onChange={(e) => { setQ(e.target.value.replace(/\D/g, '')); setErr(''); }} />
           </form>
 
-          {unknown && <div className="banner warn" role="alert"><Icon name="alert" size={18} color="#7A5300" /><span>Cette ligne n'existe pas. Vérifie le numéro sur le bus.</span></div>}
+          {unknown && <div className="banner warn" role="alert"><Icon name="alert" size={18} style={{ color: 'var(--warn-icon)' }} /><span>Cette ligne n'existe pas. Vérifie le numéro sur le bus.</span></div>}
 
           {matches.length > 0 && (
             <div className="col" style={{ gap: 8 }} role="listbox" aria-label="Lignes trouvées">
@@ -102,7 +102,7 @@ function Choix() {
                   <span className="grow">
                     <span className="dlb-line-name">{l.directions[0]?.label} ↔ {l.directions[1]?.label || l.directions[0]?.label}</span>
                   </span>
-                  <span className="dlb-go" style={l.suspended ? { color: '#B42318' } : undefined}>{l.suspended ? 'Suspendue' : busy === l.id ? '…' : 'C\'est parti ›'}</span>
+                  <span className="dlb-go" style={l.suspended ? { color: 'var(--danger)' } : undefined}>{l.suspended ? 'Suspendue' : busy === l.id ? '…' : 'C\'est parti ›'}</span>
                 </button>
               ))}
             </div>
@@ -110,12 +110,12 @@ function Choix() {
 
           {err && (
             <div className="banner warn" role="alert">
-              <Icon name="alert" size={18} color="#7A5300" />
+              <Icon name="alert" size={18} style={{ color: 'var(--warn-icon)' }} />
               <span className="grow">{err}</span>
               {last && <button className="btn" onClick={() => go(last)}>Réessayer</button>}
             </div>
           )}
-          {!connected && !err && <div className="banner warn"><Icon name="alert" size={18} color="#7A5300" /><span>Hors ligne : on attend le réseau pour démarrer.</span></div>}
+          {!connected && !err && <div className="banner warn"><Icon name="alert" size={18} style={{ color: 'var(--warn-icon)' }} /><span>Hors ligne : on attend le réseau pour démarrer.</span></div>}
 
           {!query && (
             <section className="col" style={{ gap: 8 }}>
@@ -139,7 +139,7 @@ function Choix() {
             <span>Ta position fait avancer le bus pour les autres. <strong>Personne ne voit ton nom.</strong></span>
           </div>
           {locStatus === 'denied' && (
-            <div className="banner warn"><Icon name="alert" size={18} color="#7A5300" /><span>Localisation refusée : autorise-la dans les réglages du navigateur. Sans elle, le bus avancera selon les horaires (« Estimé »).</span></div>
+            <div className="banner warn"><Icon name="alert" size={18} style={{ color: 'var(--warn-icon)' }} /><span>Localisation refusée : autorise-la dans les réglages du navigateur. Sans elle, le bus avancera selon les horaires (« Estimé »).</span></div>
           )}
           {settings.locMode === 'demo' && <div className="small">Mode démo : le bus avancera tout seul sur la ligne.</div>}
         </div>
@@ -411,11 +411,11 @@ function EnCours({ onEnd }) {
         )}
         {estimated && (
           <div className="banner warn">
-            <Icon name="alert" size={18} color="#7A5300" />
+            <Icon name="alert" size={18} style={{ color: 'var(--warn-icon)' }} />
             <span>{locStatus === 'denied' ? 'Localisation refusée' : 'GPS perdu'} : le bus avance selon les temps moyens. Touche « Je suis à cet arrêt » pour le recaler. Le direct revient avec le GPS.</span>
           </div>
         )}
-        {!connected && <div className="banner warn"><Icon name="alert" size={18} color="#7A5300" /><span>Hors ligne : ta position sera envoyée au retour du réseau.</span></div>}
+        {!connected && <div className="banner warn"><Icon name="alert" size={18} style={{ color: 'var(--warn-icon)' }} /><span>Hors ligne : ta position sera envoyée au retour du réseau.</span></div>}
       </div>
 
       <div className="scroll dlb-list" ref={listRef}>
