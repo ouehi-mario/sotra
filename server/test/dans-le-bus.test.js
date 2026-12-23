@@ -235,3 +235,33 @@ test('reprise après rechargement : même trajet, mêmes points', () => {
   assert.ok(after.stopsDone >= st.stopsDone);
   rt.endTrip('dlb-8b');
 });
+
+test('itinéraire modifié jusqu\'à la fin : arrêts et points comptés d\'après la distance roulée', () => {
+  // 1 arrêt sur le tracé, puis le bus dévie (confirmé) ~550 m à côté du tracé pendant 4 arrêts
+  const from = 8;
+  const mid = g.stopProgress[from + 1];
+  const end = g.stopProgress[from + 5];
+  const run = (sid, userId, speedM, rejoin = false) => {
+    rt.startTrip(sid, { userId, lineId: LINE, dir: 1 }, T0);
+    let t = T0;
+    for (let m = g.stopProgress[from] - 10; m <= mid; m += 35, t += 5000) rt.updateTripPosition(sid, at(m), t);
+    rt.setRiderDetour(sid, true, t);
+    const b = awayBearing(at(mid));
+    let st;
+    for (let m = mid; m <= end; m += speedM * 5, t += 5000) st = rt.updateTripPosition(sid, step(at(m), b, 550), t);
+    assert.equal(st.onRoute, false);
+    // retour sur le tracé pour un dernier arrêt
+    if (rejoin) for (let m = end; m <= g.stopProgress[from + 6] + 10; m += 35, t += 5000) rt.updateTripPosition(sid, at(m), t);
+    return rt.endTrip(sid);
+  };
+  // dévié puis revenu sur le tracé : les arrêts sautés ne comptent qu'une fois (1 + 4 + 1 = 6)
+  const back = run('dlb-dev-3', 'test-dlb-user-dev3', 7, true);
+  assert.ok(back.stops >= 5 && back.stops <= 7, `arrêts comptés après retour : ${back.stops}`);
+  const bus = run('dlb-dev-1', 'test-dlb-user-dev1', 7); // ~25 km/h
+  assert.ok(bus.stops >= 3, `arrêts comptés : ${bus.stops}`);
+  assert.ok(bus.earned > 10, `points : ${bus.earned} (partage + bonus)`);
+  // à pied (1,2 m/s) hors du tracé, même en disant « itinéraire modifié » : la distance ne compte pas
+  const walk = run('dlb-dev-2', 'test-dlb-user-dev2', 1.2);
+  assert.ok(walk.stops < 3, `à pied : ${walk.stops} arrêts`);
+  assert.equal(walk.earned, 0);
+});

@@ -26,6 +26,8 @@ const MAX_OFFSET_M = 400; // au-delà, le passager n'est pas sur la ligne
 const POINTS_PER_MIN = 2;
 const POINTS_TRIP = 10;
 const MIN_STOPS_FOR_POINTS = 3; // points accordés seulement après 3 arrêts parcourus
+// Itinéraire modifié confirmé : loin du tracé, la distance roulée à vitesse de bus compte en arrêts
+const DETOUR_MIN_SPEED_MS = 2.5; // 9 km/h : en dessous, on ne compte pas (à pied, à l'arrêt)
 // Abidjan et alentours : une position hors de cette zone n'est pas plausible
 const AREA = { minLat: 4.9, maxLat: 5.8, minLng: -4.6, maxLng: -3.5 };
 const MAX_SPEED_MS = 40; // 144 km/h : au-delà, saut GPS ignoré
@@ -105,6 +107,8 @@ export function startTrip(socketId, { userId, lineId, dir, detour }, now = Date.
     status: 'actif',
     stopSpan: resumed?.stopSpan ?? null, // { dir, first, max } : index des arrêts parcourus
     stopsDone: resumed?.stopsDone ?? 0,
+    detourM: resumed?.detourM ?? 0, // mètres roulés hors du tracé pendant un itinéraire modifié
+    detourBase: resumed?.detourBase ?? 0, // arrêts déjà comptés au début de cette déviation
     pending: resumed?.pending ?? 0, // points en attente des 3 premiers arrêts
     earned: resumed?.earned ?? 0,
     helped: resumed?.helped ?? 0
@@ -127,25 +131,40 @@ export function updateTripPosition(socketId, { lat, lng }, now = Date.now()) {
   if (r.t && now - r.t < MIN_INTERVAL_MS) return { ...status(), rejected: 'frequence' };
   if (r.t && distance(r, { lat, lng }) / ((now - r.t) / 1000) > MAX_SPEED_MS) return { ...status(), rejected: 'vitesse' };
 
+  const prev = r.t ? { lat: r.lat, lng: r.lng, t: r.t } : null;
   const { dirChanged } = trackPoint(r, { lat, lng }, now);
   const offset = r.offset;
+  const onRoute = offset < MAX_OFFSET_M;
   recordDetour(r, { lat, lng, off: offset > OFF_ROUTE_M }, now);
 
   // arrêts parcourus depuis la montée (dans le sens actuel)
   const g = geom(r.lineId, r.dir);
-  if (g && offset < MAX_OFFSET_M) {
+  if (g && onRoute) {
     let idx = -1;
     g.stopProgress.forEach((sp, i) => { if (sp <= r.progress + 40) idx = i; });
     if (!r.stopSpan || r.stopSpan.dir !== r.dir) r.stopSpan = { dir: r.dir, first: idx, max: idx };
     r.stopSpan.max = Math.max(r.stopSpan.max, idx);
-    r.stopsDone = Math.max(0, r.stopSpan.max - r.stopSpan.first);
     r.currentStop = idx >= 0 ? g.stopIds[idx] : null;
+  }
+  // Itinéraire modifié confirmé et bus loin du tracé : les arrêts de la ligne ne se voient plus,
+  // on compte la distance roulée à vitesse de bus, en arrêts de longueur moyenne pour cette ligne
+  // (de retour sur le tracé, la position sur la ligne fait foi : elle compte déjà les arrêts sautés)
+  const span = Math.max(0, r.stopSpan ? r.stopSpan.max - r.stopSpan.first : 0);
+  if (onRoute) {
+    r.detourM = 0;
+    r.stopsDone = Math.max(r.stopsDone || 0, span);
+  } else if (r.detour && prev && g?.stopProgress.length > 1) {
+    const d = distance(prev, { lat, lng });
+    if (!r.detourM) r.detourBase = r.stopsDone || 0;
+    if (d / ((now - prev.t) / 1000) >= DETOUR_MIN_SPEED_MS) r.detourM = (r.detourM || 0) + d;
+    const spacing = g.stopProgress[g.stopProgress.length - 1] / (g.stopProgress.length - 1);
+    r.stopsDone = Math.max(r.stopsDone || 0, r.detourBase + Math.floor(r.detourM / spacing));
   }
 
   // Points : 2 par minute de partage, accordés seulement après 3 arrêts parcourus
   if (now - r.lastCredit >= 60_000) {
     const mins = Math.floor((now - r.lastCredit) / 60_000);
-    if (offset < MAX_OFFSET_M) {
+    if (onRoute || r.detour) {
       r.pending += mins * POINTS_PER_MIN;
       r.helpedPending = (r.helpedPending || 0) + mins * Math.max(1, Math.min(50, watchers - 1));
       r.sharePending = (r.sharePending || 0) + mins * 60;
